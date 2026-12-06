@@ -1,8 +1,12 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Claude agents</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<script>// set before first paint so the page never flashes the wrong theme
+document.documentElement.dataset.theme=localStorage.theme||(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark")</script>
 <style>
 :root{color-scheme:dark;--bg:#1a1a18;--fg:#e8e6df;--dim:#8a877d;--line:#33322e;--sel:#2a2925;--accent:#d97757;
- --ok:#7fb069;--warn:#e5b350;--err:#e06c5a;--run:#6aa7d8}
+ --ok:#7fb069;--warn:#e5b350;--err:#e06c5a;--run:#6aa7d8;--hi:#fff;--t1:#ffffff05;--t2:#ffffff12;--pre:#0000004d;--sh:#0008}
+[data-theme=light]{color-scheme:light;--bg:#faf9f5;--fg:#1f1e1b;--dim:#6b6960;--line:#dcd9cf;--sel:#efede6;--accent:#c15f3c;
+ --ok:#3f7d2e;--warn:#9a6a00;--err:#b8402f;--run:#2f6fa8;--hi:#000;--t1:#00000005;--t2:#0000000d;--pre:#00000008;--sh:#0002}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-monospace,"JetBrains Mono",Menlo,monospace;
  display:flex;flex-direction:column;height:100vh}
@@ -10,14 +14,14 @@ header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1p
 header b{color:var(--accent)}
 input,select,button,textarea{font:inherit;color:var(--fg);background:var(--sel);border:1px solid var(--line);border-radius:4px;padding:5px 8px}
 button{cursor:pointer}button:hover{border-color:var(--dim)}button:disabled{opacity:.4;cursor:default}
-button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
+button.pri{background:var(--accent);color:var(--bg);border-color:var(--accent)}
 #q{margin-left:auto;width:180px}
 footer{display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--line)}
 #new{flex:1;resize:none;min-height:32px;max-height:40vh;overflow-y:auto;line-height:1.45}
 footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 #cwd{max-width:240px;text-overflow:ellipsis}
 #left{flex:1;min-height:0;display:flex;gap:10px;padding:10px;overflow-x:auto}
-.col{flex:1 0 220px;display:flex;flex-direction:column;min-height:0;background:#ffffff05;border:1px solid var(--line);border-radius:6px}
+.col{flex:1 0 220px;display:flex;flex-direction:column;min-height:0;background:var(--t1);border:1px solid var(--line);border-radius:6px}
 .grp{padding:8px 10px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--line);display:flex;gap:6px}
 .cards{overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:6px}
 .row{display:grid;grid-template-columns:16px 1fr;gap:3px 6px;padding:8px;cursor:pointer;background:var(--bg);border:1px solid var(--line);border-radius:5px}
@@ -29,24 +33,24 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 .s-working,.s-busy{color:var(--run)}.s-blocked{color:var(--warn)}.s-done{color:var(--ok)}.s-failed{color:var(--err)}.s-idle,.s-history{color:var(--dim)}
 .s-working .gl,.s-busy .gl{animation:p 1.2s infinite}@keyframes p{50%{opacity:.3}}
 #right{position:fixed;top:45px;right:0;bottom:var(--foot,0px);width:min(720px,55vw);background:var(--bg);border-left:1px solid var(--line);
- box-shadow:-8px 0 24px #0008;display:flex;flex-direction:column;min-height:0;transform:translateX(105%);transition:transform .15s}
+ box-shadow:-8px 0 24px var(--sh);display:flex;flex-direction:column;min-height:0;transform:translateX(105%);transition:transform .15s}
 #right.open{transform:none}#close{float:right}
 #peekhead{padding:10px 14px;border-bottom:1px solid var(--line)}
 #peekhead h2{margin:0 0 2px;font-size:14px}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 #log{flex:1;overflow:auto;padding:6px 14px}
 .msg{word-break:break-word;padding:6px 0;border-bottom:1px dashed var(--line)}
-.msg.user{color:#fff;border-left:2px solid var(--accent);padding-left:8px}
+.msg.user{color:var(--hi);border-left:2px solid var(--accent);padding-left:8px}
 .msg.assistant{color:var(--fg)}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
 .md p,.md ul,.md ol,.md pre,.md table,.md blockquote{margin:6px 0}
-.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:10px 0 4px;color:#fff;font-size:13px}.md h1{font-size:15px}.md h2{font-size:14px}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:10px 0 4px;color:var(--hi);font-size:13px}.md h1{font-size:15px}.md h2{font-size:14px}
 .md ul,.md ol{padding-left:22px}.md li{margin:2px 0}
-.md code{background:#ffffff12;padding:0 4px;border-radius:3px}
-.md pre{background:#0000004d;border:1px solid var(--line);border-radius:4px;padding:6px 8px;overflow-x:auto}
+.md code{background:var(--t2);padding:0 4px;border-radius:3px}
+.md pre{background:var(--pre);border:1px solid var(--line);border-radius:4px;padding:6px 8px;overflow-x:auto}
 .md pre code{background:none;padding:0}
 .md table{border-collapse:collapse;display:block;overflow-x:auto}.md th,.md td{border:1px solid var(--line);padding:2px 8px;text-align:left}
-.md th{color:#fff;background:#ffffff08}
+.md th{color:var(--hi);background:var(--t1)}
 .md blockquote{border-left:2px solid var(--line);padding-left:8px;color:var(--dim)}
 .md a{color:var(--run)}.md hr{border:0;border-top:1px solid var(--line)}
 .tool,.res{white-space:pre-wrap;font-size:12px;margin:3px 0}
@@ -57,6 +61,7 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 </style></head><body>
 <header><b>✻ agents</b>
  <input id="q" type="search" placeholder="/ filter" aria-label="Filter">
+ <button id="theme" aria-label="Toggle dark/light theme" title="Toggle dark/light theme (t)"></button>
 </header>
 <div id="left" aria-label="Sessions board"></div>
 <div id="right" aria-label="Session details"></div>
@@ -203,6 +208,8 @@ box.oninput=grow;
 // Enter dispatches, Shift+Enter inserts a newline; isComposing keeps IME input (e.g. CJK) from submitting
 box.onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();dispatch()}};
 $("#dispatch").onclick=dispatch;
+const theme=t=>{if(t)document.documentElement.dataset.theme=localStorage.theme=t;$("#theme").textContent=document.documentElement.dataset.theme=="light"?"☾":"☀"};
+theme();$("#theme").onclick=()=>theme(document.documentElement.dataset.theme=="light"?"dark":"light");
 // keep the drawer and toast above the footer as the prompt grows
 new ResizeObserver(()=>document.documentElement.style.setProperty("--foot",$("footer").offsetHeight+"px")).observe($("footer"));
 $("#left").onclick=e=>{const r=e.target.closest(".row");r&&peek(vis[r.dataset.i])};
@@ -215,6 +222,7 @@ document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.k
   else if(e.key=="Escape"&&cur)closeDrawer();
   else if(e.key=="/"){e.preventDefault();$("#q").focus()}
   else if(e.key=="n"){e.preventDefault();$("#new").focus()}
+  else if(e.key=="t")$("#theme").click();
   else if(e.key=="r"&&cur){e.preventDefault();$("#reply")?.focus()}};
 setInterval(()=>{load().then(()=>cur&&key(cur)!="history"&&peek(cur))},3000);load();
 </script></body></html>

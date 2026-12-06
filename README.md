@@ -17,7 +17,7 @@ its latest one-line status, project, age and token use. Click a card to open a d
 - **Stop** / **Remove** background sessions (`claude stop` / `claude rm`)
 - **Copy** the `claude attach <id>` / `claude --resume <id>` command
 - **Trash** a transcript (moved, never deleted)
-- Keyboard: `j`/`k` move · `Enter` open · `Esc` close · `/` filter · `n` new agent · `r` reply
+- Keyboard: `j`/`k` move · `Enter` open · `Esc` close · `/` filter · `n` new agent · `r` reply · `t` dark/light theme (follows the OS until toggled)
 
 ## Install
 
