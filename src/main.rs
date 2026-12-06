@@ -1,6 +1,8 @@
 //! Kanban web UI for Claude Code sessions.
 //!
-//! Usage: claude-sessions-ui [port]   (default 8765, loopback only)
+//! Usage: claude-sessions-ui [port]                 foreground (default 8765, loopback only)
+//!        claude-sessions-ui start [port] | stop | restart [port] | status
+//! start runs it in the background; state (pid, port, token) in ~/.claude/sessions-ui.json, log in sessions-ui.log.
 //! Every /api/ call needs the per-launch token printed at startup (sent as X-CSUI).
 //! Live state: `claude agents --json --all`; history: ~/.claude/projects/*/*.jsonl.
 //! Actions shell out to the claude CLI (--bg, stop, rm). Trash = move transcript to
@@ -9,9 +11,11 @@
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -302,8 +306,36 @@ impl App {
                 else {
                     return bad("session not found or its cwd is unknown");
                 };
+                // `--bg --resume` only continues a session whose process has exited; on a live one it
+                // silently starts a copy under a new id, so the reply never shows up in this session.
+                let live = self.live_agents().into_iter().find(|a| a["sessionId"] == sid.as_str() && !a["status"].is_null());
+                let mut note = "";
+                if let Some(a) = live {
+                    if a["kind"] != "background" {
+                        return (409, json!({"error": "session is open in a terminal; reply there (resuming it here would start a copy)"}));
+                    }
+                    if a["status"] == "busy" {
+                        return (409, json!({"error": "session is working; wait until it finishes, or stop it first"}));
+                    }
+                    let Some(short) = a["id"].as_str().filter(|s| is_short(s)).map(str::to_owned) else {
+                        return (500, json!({"error": "background session has no id"}));
+                    };
+                    let (ok, out) = self.cli(vec!["stop".into(), short], None); // conversation is kept
+                    if !ok {
+                        return (500, json!({"ok": false, "output": out}));
+                    }
+                }
+                let is_bg = self.live_agents().iter().any(|a| a["sessionId"] == sid.as_str() && a["kind"] == "background");
+                if is_bg {
+                    // a background session keeps its saved options; passing --model/--effort would start a copy
+                    if bg.len() > 1 {
+                        note = "\nnote: model/effort ignored, background sessions keep the options they were started with";
+                    }
+                    bg.truncate(1);
+                }
                 bg.extend(["--resume".into(), sid, "--".into(), prompt]);
-                self.cli(bg, Some(cwd))
+                let (ok, out) = self.cli(bg, Some(cwd));
+                (ok, format!("{out}{note}"))
             }
             "stop" | "rm" => {
                 if !is_short(&short) {
@@ -385,10 +417,111 @@ impl App {
     }
 }
 
-fn main() {
-    let port: u16 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(8765);
-    let home = PathBuf::from(std::env::var("HOME").expect("HOME not set")).join(".claude");
+/// Create/truncate a file only the user can read: the state file and log both hold the token.
+fn private_file(p: &Path) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p)
+}
+
+fn url(st: &Value) -> String {
+    format!("http://localhost:{}/#{}", st["port"], st["token"].as_str().unwrap_or(""))
+}
+
+/// The background server from the state file, if its pid is still a claude-sessions-ui process
+/// (checked by name so a stale file after a reboot never makes `stop` kill a reused pid).
+fn running(state: &Path) -> Option<Value> {
+    let st: Value = serde_json::from_slice(&fs::read(state).ok()?).ok()?;
+    let pid = st["pid"].as_u64()?.to_string();
+    let out = Command::new("ps").args(["-p", &pid, "-o", "comm="]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).contains("claude-sessions").then_some(st)
+}
+
+fn start(home: &Path, port: u16) -> Result<String, String> {
+    let (state, logp) = (home.join("sessions-ui.json"), home.join("sessions-ui.log"));
+    if let Some(st) = running(&state) {
+        return Ok(format!("already running (pid {}) → {}", st["pid"], url(&st)));
+    }
+    if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        return Err(format!("port {port} is already in use (an instance not started with `start`?)"));
+    }
     let token = new_token();
+    let e = |e: std::io::Error| e.to_string();
+    let log = private_file(&logp).map_err(e)?;
+    let mut child = Command::new(std::env::current_exe().map_err(e)?)
+        .arg(port.to_string())
+        .env("CSUI_TOKEN", &token)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(e)?)
+        .stderr(log)
+        .process_group(0) // own process group: Ctrl+C or closing the terminal doesn't reach it
+        .spawn()
+        .map_err(e)?;
+    let st = json!({"pid": child.id(), "port": port, "token": token});
+    private_file(&state).and_then(|mut f| f.write_all(st.to_string().as_bytes())).map_err(e)?;
+    for _ in 0..50 {
+        if let Ok(Some(_)) = child.try_wait() {
+            let _ = fs::remove_file(&state);
+            return Err(format!("server exited during startup; see {}", logp.display()));
+        }
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return Ok(format!("started (pid {}) → {}", child.id(), url(&st)));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("server not listening after 5s (pid {}); see {}", child.id(), logp.display()))
+}
+
+fn stop(home: &Path) -> Result<String, String> {
+    let state = home.join("sessions-ui.json");
+    let Some(st) = running(&state) else {
+        let _ = fs::remove_file(&state);
+        return Ok("not running".into());
+    };
+    let pid = st["pid"].to_string();
+    Command::new("kill").arg(&pid).status().map_err(|e| e.to_string())?;
+    for _ in 0..50 {
+        if running(&state).is_none() {
+            let _ = fs::remove_file(&state);
+            return Ok(format!("stopped (pid {pid})"));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("pid {pid} still running after 5s"))
+}
+
+fn main() {
+    let home = PathBuf::from(std::env::var("HOME").expect("HOME not set")).join(".claude");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let port_at = |i: usize| -> u16 {
+        args.get(i).map_or(8765, |a| {
+            a.parse().unwrap_or_else(|_| {
+                eprintln!("usage: claude-sessions-ui [port] | start [port] | stop | restart [port] | status");
+                std::process::exit(2)
+            })
+        })
+    };
+    let ctl = match args.first().map(String::as_str) {
+        Some("start") => Some(start(&home, port_at(1))),
+        Some("stop") => Some(stop(&home)),
+        Some("restart") => Some(stop(&home).and_then(|_| start(&home, port_at(1)))),
+        Some("status") => Some(match running(&home.join("sessions-ui.json")) {
+            Some(st) => Ok(format!("running (pid {}) → {}", st["pid"], url(&st))),
+            None => Err("not running".into()),
+        }),
+        _ => None,
+    };
+    match ctl {
+        Some(Ok(m)) => return println!("{m}"),
+        Some(Err(m)) => {
+            eprintln!("{m}");
+            std::process::exit(1)
+        }
+        None => {}
+    }
+    let port = port_at(0);
+    // token from `start` (via env so it never shows in `ps`); dropped so spawned claude agents don't inherit it
+    let token = std::env::var("CSUI_TOKEN").ok().filter(|t| t.len() == 32 && t.chars().all(|c| c.is_ascii_hexdigit()));
+    std::env::remove_var("CSUI_TOKEN");
+    let token = token.unwrap_or_else(new_token);
     let app = Arc::new(App { home, port, token: token.clone(), cache: Mutex::default(), agents: Mutex::new((None, Vec::new())) });
 
     let v4 = Server::http(("127.0.0.1", port)).unwrap_or_else(|e| {
