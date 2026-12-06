@@ -17,6 +17,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 static PAGE: &str = include_str!("index.html");
+/// Model aliases accepted from the UI ("" = CLI default); keep in sync with the <select> in index.html.
+const MODELS: [&str; 5] = ["", "fable", "opus", "sonnet", "haiku"];
 
 struct App {
     home: PathBuf,
@@ -90,6 +92,7 @@ impl App {
             }
         }
         let (mut title, mut first, mut cwd, mut msgs, mut tokens) = (String::new(), String::new(), String::new(), 0u64, 0u64);
+        let mut model = String::new();
         for r in records(path) {
             if r["type"] == "ai-title" {
                 title = r["aiTitle"].as_str().unwrap_or("").to_owned();
@@ -101,6 +104,10 @@ impl App {
                 cwd = r["cwd"].as_str().unwrap_or("").to_owned();
             }
             let m = &r["message"];
+            // latest real model wins (a session can switch models mid-way; "<synthetic>" marks CLI-generated replies)
+            if let Some(md) = m["model"].as_str().filter(|md| !md.is_empty() && !md.starts_with('<')) {
+                model = md.to_owned();
+            }
             if r["type"] == "user" && r["origin"]["kind"].as_str().unwrap_or("human") == "human" {
                 if let Some(c) = m["content"].as_str() {
                     msgs += 1;
@@ -119,7 +126,7 @@ impl App {
         let s = json!({
             "sessionId": path.file_stem().and_then(|s| s.to_str()).unwrap_or(""),
             "project": path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or(""),
-            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "tokens": tokens,
+            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "tokens": tokens, "model": model,
             "mtime": secs(mtime), "size": meta.len(),
         });
         self.cache.lock().unwrap().insert(path.to_owned(), (mtime, s.clone()));
@@ -240,13 +247,23 @@ impl App {
         let s = |k: &str| body[k].as_str().unwrap_or("").trim().to_owned();
         let (sid, short, prompt) = (s("sessionId"), s("id"), s("prompt"));
         let bad = |m: &str| (400, json!({"error": m}));
+        let model = s("model");
+        if !MODELS.contains(&model.as_str()) {
+            return bad("unknown model");
+        }
+        // "--bg [--model <alias>]"; empty model = CLI default
+        let mut bg: Vec<String> = vec!["--bg".into()];
+        if !model.is_empty() {
+            bg.extend(["--model".into(), model]);
+        }
         let (ok, out) = match act {
             "new" => {
                 let cwd = s("cwd");
                 if prompt.is_empty() || !self.known_cwds().contains(&cwd) {
                     return bad("prompt and a known cwd required");
                 }
-                self.cli(vec!["--bg".into(), "--".into(), prompt], Some(cwd))
+                bg.extend(["--".into(), prompt]);
+                self.cli(bg, Some(cwd))
             }
             "reply" => {
                 if prompt.is_empty() || !is_uuid(&sid) {
@@ -256,7 +273,8 @@ impl App {
                     .session_path(&sid)
                     .and_then(|p| self.summarize(&p)["cwd"].as_str().map(str::to_owned))
                     .filter(|c| self.known_cwds().contains(c));
-                self.cli(vec!["--bg".into(), "--resume".into(), sid, "--".into(), prompt], cwd)
+                bg.extend(["--resume".into(), sid, "--".into(), prompt]);
+                self.cli(bg, cwd)
             }
             "stop" | "rm" => {
                 if !is_short(&short) {

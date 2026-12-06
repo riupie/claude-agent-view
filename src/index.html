@@ -20,6 +20,7 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
 .row:hover{border-color:var(--dim)}.row.sel{border-color:var(--accent);background:var(--sel)}
 .g{grid-row:span 3}.n{font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .d{color:var(--dim);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;font-size:12px}.t{color:var(--dim);font-size:11px}
+.mdl{display:inline-block;margin-right:6px;padding:0 5px;border:1px solid var(--line);border-radius:3px;color:var(--accent);font-size:10px}
 .cnt{margin-left:auto}
 .s-working,.s-busy{color:var(--run)}.s-blocked{color:var(--warn)}.s-done{color:var(--ok)}.s-failed{color:var(--err)}.s-idle,.s-history{color:var(--dim)}
 .s-working .gl,.s-busy .gl{animation:p 1.2s infinite}@keyframes p{50%{opacity:.3}}
@@ -39,6 +40,9 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
 </style></head><body>
 <header><b>✻ agents</b>
  <input id="new" placeholder="New background agent — describe the task, Enter to dispatch" aria-label="New agent prompt">
+ <select id="model" aria-label="Model for new agents and replies" title="Model for new agents and replies">
+  <option value="">default model</option><option value="fable">fable</option><option value="opus">opus</option>
+  <option value="sonnet">sonnet</option><option value="haiku">haiku</option></select>
  <select id="cwd" aria-label="Working directory"></select>
  <input id="q" type="search" placeholder="/ filter" aria-label="Filter" style="width:140px">
 </header>
@@ -49,6 +53,8 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
 const $=s=>document.querySelector(s);let all=[],cur=null,vis=[];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const home=p=>String(p||"").replace(/^\/home\/[^/]+/,"~");
+// claude-opus-5-5 → opus 5.5; unknown shapes pass through
+const mdl=m=>m?`<span class="mdl">${esc(m.replace(/^claude-/,"").replace(/-(\d+)-(\d+)(-\d{8})?$/," $1.$2"))}</span>`:"";
 const ago=t=>{const s=Date.now()/1e3-t;return s<60?"now":s<3600?Math.round(s/60)+"m":s<86400?Math.round(s/3600)+"h":Math.round(s/86400)+"d"};
 const post=(a,b)=>fetch("/api/"+a,{method:"POST",headers:{"X-CSUI":"1","Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
 const toast=m=>{const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",6000)};
@@ -70,7 +76,7 @@ function render(){
       h+=`<div class="row s-${k} ${cur&&cur.sessionId==s.sessionId?"sel":""}" tabindex="0" data-i="${vis.length-1}">
        <span class="g gl">${gl}</span><span class="n">${esc(s.name||s.title||s.first||s.sessionId.slice(0,8))}</span>
        <span class="d">${esc(s.detail||(s.name?s.title:"")||s.first||"")}</span>
-       <span class="t">${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</span></div>`}
+       <span class="t">${mdl(s.model)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</span></div>`}
     h+=`</div></section>`}
   $("#left").innerHTML=h;
   $("#left .sel")?.scrollIntoView({block:"nearest"});
@@ -79,7 +85,7 @@ function head(){
   const s=cur,k=key(s),bg=s.kind=="background",busy=s.status=="busy";
   const cmd=bg?`claude attach ${s.id}`:`cd ${s.cwd||"~"} && claude --resume ${s.sessionId}`;
   $("#peekhead").innerHTML=`<button id="close" data-a="close" aria-label="Close">✕</button><h2 class="s-${k}">${esc(s.name||s.title||s.first||s.sessionId)}</h2>
-   <div class="t">${esc(k)}${s.kind?" · "+s.kind:""} · ${esc(home(s.cwd))} · ${s.sessionId.slice(0,8)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</div>
+   <div class="t">${mdl(s.model)}${esc(k)}${s.kind?" · "+s.kind:""} · ${esc(home(s.cwd))} · ${s.sessionId.slice(0,8)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</div>
    ${s.detail?`<div style="margin-top:6px">${esc(s.detail)}</div>`:""}
    <div class="acts"><button data-a="copy" title="${esc(cmd)}">Copy ${bg?"attach":"resume"} cmd</button>
     ${bg?`<button data-a="stop" ${busy?"":"disabled"}>Stop</button><button data-a="rm">Remove from list</button>`:""}
@@ -109,11 +115,11 @@ async function act(a,cmd){
 function closeDrawer(){cur=null;$("#right").classList.remove("open");$("#right").innerHTML="";render()}
 async function reply(){
   const p=$("#reply").value.trim();if(!p||!cur)return;$("#send").disabled=true;
-  const r=await post("reply",{sessionId:cur.sessionId,prompt:p});$("#send").disabled=false;
+  const r=await post("reply",{sessionId:cur.sessionId,prompt:p,model:$("#model").value});$("#send").disabled=false;
   toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)$("#reply").value="";load();
 }
 $("#new").onkeydown=async e=>{if(e.key!="Enter")return;const p=e.target.value.trim();if(!p)return;
-  e.target.disabled=true;const r=await post("new",{prompt:p,cwd:$("#cwd").value});e.target.disabled=false;
+  e.target.disabled=true;const r=await post("new",{prompt:p,cwd:$("#cwd").value,model:$("#model").value});e.target.disabled=false;
   toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)e.target.value="";load()};
 $("#left").onclick=e=>{const r=e.target.closest(".row");r&&peek(vis[r.dataset.i])};
 $("#left").onkeydown=e=>{const r=e.target.closest(".row");if(r&&e.key=="Enter")peek(vis[r.dataset.i])};
