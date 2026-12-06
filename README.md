@@ -4,7 +4,7 @@ A local kanban web UI for [Claude Code](https://code.claude.com) sessions — li
 One static binary, no runtime dependencies, loopback only.
 
 Columns: **Needs input · Working · Failed · Completed · Interactive · History**. Cards show the session name,
-its latest one-line status, project, age and token use. Click a card to open a drawer with the transcript and actions.
+its latest one-line status, project, age and context used (tokens the latest turn sent: how full the window is). Click a card to open a drawer with the transcript and actions.
 
 ## Features
 
@@ -89,7 +89,7 @@ Binds `127.0.0.1` and `[::1]` only — never `0.0.0.0`.
 |---|---|
 | Live sessions, state, kind | `claude agents --json --all` (cached 2 s) |
 | One-line status of background jobs | `~/.claude/jobs/<id>/state.json` → `detail` |
-| History, titles, transcripts, tokens | `~/.claude/projects/<project>/<session>.jsonl` |
+| History, titles, transcripts, context and output tokens | `~/.claude/projects/<project>/<session>.jsonl` |
 
 All actions shell out to the `claude` CLI with an argument vector (no shell).
 
@@ -117,7 +117,7 @@ The token changes on every launch; anyone who can read the process's stdout (or 
 
 - The status line reads Claude Code's internal job state file; it may break on a CLI update (the rest keeps working).
 - Replying to a session that is still running may start a copy rather than continue it — the CLI's output is shown.
-- Token counts include cached input, so they are far above billed usage.
+- Context is the latest turn's input including cache; output tokens are summed over the session. Neither is billed usage.
 - Don't trash the session you are currently typing in.
 
 ## Development

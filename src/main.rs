@@ -175,8 +175,9 @@ impl App {
                 return v.clone();
             }
         }
-        let (mut title, mut first, mut cwd, mut msgs, mut tokens) = (String::new(), String::new(), String::new(), 0u64, 0u64);
-        let (mut model, mut effort) = (String::new(), String::new());
+        let (mut title, mut first, mut cwd, mut msgs) = (String::new(), String::new(), String::new(), 0u64);
+        let (mut model, mut effort, mut ctx, mut out) = (String::new(), String::new(), 0u64, 0u64);
+        let mut counted = HashSet::new();
         for r in records(path) {
             if r["type"] == "ai-title" {
                 title = r["aiTitle"].as_str().unwrap_or("").to_owned();
@@ -204,16 +205,21 @@ impl App {
                     }
                 }
             }
+            // context = what the latest turn sent (input incl. cache), i.e. how full the window is now;
+            // one response is split over several records repeating the same usage, so count each id once
             let u = &m["usage"];
-            tokens += ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
-                .iter()
-                .map(|k| u[k].as_u64().unwrap_or(0))
-                .sum::<u64>();
+            let sent: u64 = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| u[k].as_u64().unwrap_or(0)).sum();
+            if sent > 0 {
+                ctx = sent;
+            }
+            if m["id"].as_str().map_or(true, |id| counted.insert(id.to_owned())) {
+                out += u["output_tokens"].as_u64().unwrap_or(0);
+            }
         }
         let s = json!({
             "sessionId": path.file_stem().and_then(|s| s.to_str()).unwrap_or(""),
             "project": path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or(""),
-            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "tokens": tokens, "model": model, "effort": effort,
+            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "ctx": ctx, "out": out, "model": model, "effort": effort,
             "mtime": secs(mtime), "size": meta.len(),
         });
         self.cache.lock().unwrap().insert(path.to_owned(), (mtime, s.clone()));
@@ -754,6 +760,23 @@ mod tests {
         );
         assert_eq!(Value::from(parts_of(&json!("plain"))), json!([{"k":"text","t":"plain"}]));
         assert!(parts_of(&json!("  \n")).is_empty() && parts_of(&json!([{"type":"text","text":""}])).is_empty());
+    }
+
+    #[test]
+    fn context_and_output_tokens() {
+        let p = std::env::temp_dir().join(format!("csui-test-{}.jsonl", new_token()));
+        let a = |id: &str, inp: u64, cache: u64, out: u64| {
+            json!({"type":"assistant","message":{"id":id,"model":"claude-x","content":[],
+                "usage":{"input_tokens":inp,"cache_read_input_tokens":cache,"cache_creation_input_tokens":1,"output_tokens":out}}})
+            .to_string()
+        };
+        // msg_1 is split over two records repeating its usage; a synthetic reply with zero usage keeps the last context
+        let syn = json!({"type":"assistant","message":{"model":"<synthetic>","content":[],"usage":{"input_tokens":0,"output_tokens":0}}});
+        fs::write(&p, [a("msg_1", 10, 1000, 50), a("msg_1", 10, 1000, 50), a("msg_2", 5, 2000, 7), syn.to_string()].join("\n")).unwrap();
+        let app = App { home: PathBuf::new(), port: 0, token: String::new(), cache: Mutex::default(), agents: Mutex::new((None, Vec::new())), tags_lock: Mutex::default() };
+        let s = app.summarize(&p);
+        assert_eq!((s["ctx"].as_u64(), s["out"].as_u64()), (Some(2006), Some(57)));
+        fs::remove_file(&p).unwrap();
     }
 
     #[test]

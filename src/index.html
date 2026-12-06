@@ -142,6 +142,8 @@ const mdl=s=>{const m=(s.model||"").replace(/^claude-/,"").replace(/-(\d+)-(\d+)
 // same tag, same color: hue from a string hash
 const hue=t=>[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
 const chip=(t,x)=>`<span class="tag" style="--h:${hue(t)}">${esc(t)}${x?`<button data-t="${esc(t)}" aria-label="Remove tag ${esc(t)}">×</button>`:""}</span>`;
+// ctx = tokens the latest turn sent (how full the context window is now), not a running total
+const kt=n=>n<1e3?n:Math.round(n/1e3)+"k",ctx=s=>`<span title="context used by the latest turn">${kt(s.ctx)} ctx</span>`;
 const ago=t=>{const s=Date.now()/1e3-t;return s<60?"now":s<3600?Math.round(s/60)+"m":s<86400?Math.round(s/3600)+"h":Math.round(s/86400)+"d"};
 // per-launch token from the URL printed at startup (#<token>); every /api/ call must carry it
 const TOK=location.hash.slice(1);
@@ -198,7 +200,7 @@ function render(){
       h+=`<div class="row s-${esc(k)} ${cur&&cur.sessionId==s.sessionId?"sel":""}" tabindex="0" data-i="${vis.length-1}">
        <span class="g gl">${gl}</span><span class="n">${esc(s.name||s.title||s.first||s.sessionId.slice(0,8))}</span>
        <span class="d">${esc(s.detail||(s.name?s.title:"")||s.first||"")}</span>
-       <span class="t">${mdl(s)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}${s.tags?.length?"<br>"+s.tags.map(t=>chip(t)).join(""):""}</span></div>`}
+       <span class="t">${mdl(s)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.ctx?" · "+ctx(s):""}${s.tags?.length?"<br>"+s.tags.map(t=>chip(t)).join(""):""}</span></div>`}
     if(k=="history"&&rows.length>HIST_MAX)h+=`<div class="empty">+${rows.length-HIST_MAX} older: use the filter</div>`;
     h+=`</div></section>`}
   $("#left").innerHTML=h;
@@ -210,7 +212,7 @@ function head(){
   const s=cur,k=key(s),bg=s.kind=="background",busy=s.status=="busy";
   const cmd=bg?`claude attach ${sq(s.id)}`:`${s.cwd?`cd ${sq(s.cwd)} && `:""}claude --resume ${sq(s.sessionId)}`;
   $("#peekhead").innerHTML=`<button id="close" data-a="close" aria-label="Close">✕</button><h2 class="s-${esc(k)}">${esc(s.name||s.title||s.first||s.sessionId)}</h2>
-   <div class="t">${mdl(s)}${esc(k)}${s.kind?" · "+esc(s.kind):""} · ${esc(home(s.cwd))} · ${esc(s.sessionId.slice(0,8))}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</div>
+   <div class="t">${mdl(s)}${esc(k)}${s.kind?" · "+esc(s.kind):""} · ${esc(home(s.cwd))} · ${esc(s.sessionId.slice(0,8))}${s.ctx?" · "+ctx(s):""}${s.out?` · <span title="output tokens, whole session">${kt(s.out)} out</span>`:""}</div>
    ${s.detail?`<div style="margin-top:6px">${esc(s.detail)}</div>`:""}
    <div class="acts"><button data-a="copy" title="${esc(cmd)}">Copy ${bg?"attach":"resume"} cmd</button>
     ${bg?`<button data-a="stop" ${busy?"":"disabled"}>Stop</button><button data-a="rm">Remove from list</button>`:""}
