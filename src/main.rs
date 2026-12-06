@@ -12,7 +12,7 @@
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -102,9 +102,36 @@ fn parts_of(content: &Value) -> Vec<Value> {
     }
 }
 
+fn parse_lines(bytes: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(bytes).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
 fn records(path: &Path) -> Vec<Value> {
-    let bytes = fs::read(path).unwrap_or_default();
-    String::from_utf8_lossy(&bytes).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+    parse_lines(&fs::read(path).unwrap_or_default())
+}
+
+/// Transcript messages from byte offset `from` (an offset this returned before) up to the last complete line,
+/// plus the offset to ask for next, so an open drawer reads only what was appended since its last poll.
+/// `from` past the end means the file was replaced: start over and report `reset`.
+/// shortcut: assumes transcripts are append-only (true today); a rewrite longer than `from` would be misread
+fn transcript(path: &Path, from: u64) -> (Vec<Value>, u64, bool) {
+    let Ok(mut f) = fs::File::open(path) else { return (Vec::new(), 0, true) };
+    let reset = from > f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = if reset { 0 } else { from };
+    let mut buf = Vec::new();
+    if f.seek(SeekFrom::Start(from)).and_then(|_| f.read_to_end(&mut buf)).is_err() {
+        return (Vec::new(), from, reset);
+    }
+    let end = buf.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1); // a half-written last line waits
+    let msgs = parse_lines(&buf[..end])
+        .iter()
+        .filter(|r| is_main_msg(r))
+        .filter_map(|r| {
+            let parts = parts_of(&r["message"]["content"]);
+            (!parts.is_empty()).then(|| json!({"role": r["type"], "ts": r["timestamp"], "parts": parts}))
+        })
+        .collect();
+    (msgs, from + end as u64, reset)
 }
 
 /// Slash commands the CLI listed to the model: `skill_listing` attachments, the initial full list plus later
@@ -472,21 +499,11 @@ impl App {
                 (Method::Get, "/") => (200, PAGE.to_owned(), "text/html; charset=utf-8"),
                 (Method::Get, "/api/sessions") => (200, Value::from(self.sessions()).to_string(), "application/json"),
                 (Method::Get, "/api/session") => {
-                    let id = query.split('&').find_map(|kv| kv.strip_prefix("id=")).unwrap_or("");
-                    let msgs: Vec<Value> = self
-                        .session_path(id)
-                        .map(|p| {
-                            records(&p)
-                                .iter()
-                                .filter(|r| is_main_msg(r))
-                                .filter_map(|r| {
-                                    let parts = parts_of(&r["message"]["content"]);
-                                    (!parts.is_empty()).then(|| json!({"role": r["type"], "ts": r["timestamp"], "parts": parts}))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    (200, Value::from(msgs).to_string(), "application/json")
+                    let q = |k: &str| query.split('&').find_map(|kv| kv.strip_prefix(k)?.strip_prefix('=')).unwrap_or("");
+                    let (msgs, next, reset) = self
+                        .session_path(q("id"))
+                        .map_or((Vec::new(), 0, true), |p| transcript(&p, q("from").parse().unwrap_or(0)));
+                    (200, json!({"msgs": msgs, "next": next, "reset": reset}).to_string(), "application/json")
                 }
                 (Method::Post, p) if p.starts_with("/api/") => {
                     let mut raw = String::new();
@@ -737,5 +754,27 @@ mod tests {
         );
         assert_eq!(Value::from(parts_of(&json!("plain"))), json!([{"k":"text","t":"plain"}]));
         assert!(parts_of(&json!("  \n")).is_empty() && parts_of(&json!([{"type":"text","text":""}])).is_empty());
+    }
+
+    #[test]
+    fn transcript_offsets() {
+        let p = std::env::temp_dir().join(format!("csui-test-{}.jsonl", new_token()));
+        let line = |t: &str| format!("{}\n", json!({"type":"user","message":{"content":t}}));
+        let texts = |m: &[Value]| m.iter().map(|m| m["parts"][0]["t"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        fs::write(&p, line("a") + "{\"type\":\"attachment\"}\n" + &line("b")).unwrap();
+        let (m, next, reset) = transcript(&p, 0);
+        assert_eq!((texts(&m), next, reset), (vec!["a".into(), "b".into()], fs::metadata(&p).unwrap().len(), false));
+        // a half-written line is not returned and not skipped
+        let c = line("c");
+        fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(&c.as_bytes()[..5]).unwrap();
+        assert_eq!(transcript(&p, next), (vec![], next, false));
+        fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(&c.as_bytes()[5..]).unwrap();
+        let (m, next2, _) = transcript(&p, next);
+        assert_eq!((texts(&m), next2), (vec!["c".to_owned()], next + c.len() as u64));
+        // offset past the end: file was replaced, start over
+        fs::write(&p, line("z")).unwrap();
+        let (m, _, reset) = transcript(&p, next2);
+        assert_eq!((texts(&m), reset), (vec!["z".to_owned()], true));
+        fs::remove_file(&p).unwrap();
     }
 }

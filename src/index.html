@@ -242,15 +242,16 @@ async function peek(s){
      else if(e.key=="Backspace"&&!tin.value&&cur?.tags?.length){e.preventDefault();saveTags(cur.tags.slice(0,-1))}};
    $("#tagchips").onclick=e=>{const t=e.target.dataset.t;t&&saveTags(cur.tags.filter(x=>x!=t))}}
   head();
-  const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
-  const msgs=await api("/api/session?id="+encodeURIComponent(s.sessionId));if(!Array.isArray(msgs))return;
+  const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40,from=log._off||0;
+  // transcripts are append-only: the server sends only what was written after byte `from`, and it is
+  // appended so a poll never wipes the reader's selection or expanded tool calls
+  const r=await api(`/api/session?id=${encodeURIComponent(s.sessionId)}&from=${from}`);
+  if(!Array.isArray(r.msgs)||!log.isConnected||(log._off||0)!=from)return; // stale: drawer rebuilt or another poll got here first
   // tool results are stored as "user" records; only messages with prose get the role styling
   const row=m=>`<div class="msg ${(m.parts||[]).some(p=>p.k=="text")?esc(m.role):"tools"}">${(m.parts||[]).map(part).join("")}</div>`;
-  // transcripts are append-only: add just the new messages so a poll never wipes the reader's selection
-  if(first||!log._n||msgs.length<log._n)log.innerHTML=msgs.map(row).join("")||'<div class="empty">No transcript yet.</div>';
-  else if(msgs.length>log._n)log.insertAdjacentHTML("beforeend",msgs.slice(log._n).map(row).join(""));
-  else return;
-  log._n=msgs.length;
+  if(r.reset||!log.querySelector(".msg"))log.innerHTML=r.msgs.map(row).join("")||'<div class="empty">No transcript yet.</div>';
+  else log.insertAdjacentHTML("beforeend",r.msgs.map(row).join(""));
+  log._off=r.next;
   if(first||atEnd)log.scrollTop=log.scrollHeight;
 }
 async function act(a,cmd){
