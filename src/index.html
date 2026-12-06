@@ -11,7 +11,11 @@ header b{color:var(--accent)}
 input,select,button,textarea{font:inherit;color:var(--fg);background:var(--sel);border:1px solid var(--line);border-radius:4px;padding:5px 8px}
 button{cursor:pointer}button:hover{border-color:var(--dim)}button:disabled{opacity:.4;cursor:default}
 button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
-#new{flex:1}
+#q{margin-left:auto;width:180px}
+footer{display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--line)}
+#new{flex:1;resize:none;min-height:32px;max-height:40vh;overflow-y:auto;line-height:1.45}
+footer .opts{display:flex;gap:6px;align-items:center;flex:none}
+#cwd{max-width:240px;text-overflow:ellipsis}
 #left{flex:1;min-height:0;display:flex;gap:10px;padding:10px;overflow-x:auto}
 .col{flex:1 0 220px;display:flex;flex-direction:column;min-height:0;background:#ffffff05;border:1px solid var(--line);border-radius:6px}
 .grp{padding:8px 10px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--line);display:flex;gap:6px}
@@ -24,22 +28,41 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
 .cnt{margin-left:auto}
 .s-working,.s-busy{color:var(--run)}.s-blocked{color:var(--warn)}.s-done{color:var(--ok)}.s-failed{color:var(--err)}.s-idle,.s-history{color:var(--dim)}
 .s-working .gl,.s-busy .gl{animation:p 1.2s infinite}@keyframes p{50%{opacity:.3}}
-#right{position:fixed;top:45px;right:0;bottom:0;width:min(720px,55vw);background:var(--bg);border-left:1px solid var(--line);
+#right{position:fixed;top:45px;right:0;bottom:var(--foot,0px);width:min(720px,55vw);background:var(--bg);border-left:1px solid var(--line);
  box-shadow:-8px 0 24px #0008;display:flex;flex-direction:column;min-height:0;transform:translateX(105%);transition:transform .15s}
 #right.open{transform:none}#close{float:right}
 #peekhead{padding:10px 14px;border-bottom:1px solid var(--line)}
 #peekhead h2{margin:0 0 2px;font-size:14px}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 #log{flex:1;overflow:auto;padding:6px 14px}
-.msg{white-space:pre-wrap;word-break:break-word;padding:6px 0;border-bottom:1px dashed var(--line)}
-.msg.user::before{content:"> ";color:var(--accent)}.msg.user{color:#fff}
+.msg{word-break:break-word;padding:6px 0;border-bottom:1px dashed var(--line)}
+.msg.user{color:#fff;border-left:2px solid var(--accent);padding-left:8px}
 .msg.assistant{color:var(--fg)}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p,.md ul,.md ol,.md pre,.md table,.md blockquote{margin:6px 0}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{margin:10px 0 4px;color:#fff;font-size:13px}.md h1{font-size:15px}.md h2{font-size:14px}
+.md ul,.md ol{padding-left:22px}.md li{margin:2px 0}
+.md code{background:#ffffff12;padding:0 4px;border-radius:3px}
+.md pre{background:#0000004d;border:1px solid var(--line);border-radius:4px;padding:6px 8px;overflow-x:auto}
+.md pre code{background:none;padding:0}
+.md table{border-collapse:collapse;display:block;overflow-x:auto}.md th,.md td{border:1px solid var(--line);padding:2px 8px;text-align:left}
+.md th{color:#fff;background:#ffffff08}
+.md blockquote{border-left:2px solid var(--line);padding-left:8px;color:var(--dim)}
+.md a{color:var(--run)}.md hr{border:0;border-top:1px solid var(--line)}
+.tool,.res{white-space:pre-wrap;font-size:12px;margin:3px 0}
+.tool{color:var(--run)}.res{color:var(--dim);max-height:9em;overflow:auto;padding-left:14px}
 #replybox{display:flex;gap:6px;padding:8px 14px;border-top:1px solid var(--line)}#reply{flex:1;resize:none}
-#toast{position:fixed;bottom:12px;left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
+#toast{position:fixed;bottom:calc(var(--foot,0px) + 12px);left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
 .empty{color:var(--dim);padding:20px 14px}kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
 </style></head><body>
 <header><b>✻ agents</b>
- <input id="new" placeholder="New background agent — describe the task, Enter to dispatch" aria-label="New agent prompt">
+ <input id="q" type="search" placeholder="/ filter" aria-label="Filter">
+</header>
+<div id="left" aria-label="Sessions board"></div>
+<div id="right" aria-label="Session details"></div>
+<footer>
+ <textarea id="new" rows="1" placeholder="New background agent — describe the task  (Enter dispatch · Shift+Enter new line)" aria-label="New agent prompt"></textarea>
+ <div class="opts">
  <select id="model" aria-label="Model for new agents and replies" title="Model for new agents and replies">
   <option value="">default model</option><option value="fable">fable</option><option value="opus">opus</option>
   <option value="sonnet">sonnet</option><option value="haiku">haiku</option></select>
@@ -47,14 +70,56 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
   <option value="">default effort</option><option value="low">low</option><option value="medium">medium</option>
   <option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select>
  <select id="cwd" aria-label="Working directory"></select>
- <input id="q" type="search" placeholder="/ filter" aria-label="Filter" style="width:140px">
-</header>
-<div id="left" aria-label="Sessions board"></div>
-<div id="right" aria-label="Session details"></div>
+ <button class="pri" id="dispatch">Dispatch</button>
+ </div>
+</footer>
 <div id="toast" role="status"></div>
 <script>
 const $=s=>document.querySelector(s);let all=[],cur=null,vis=[];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+// Minimal Markdown → HTML. The source is escaped FIRST and tags are added after, so transcript text can
+// never inject markup; links are http(s) only. Code is stashed so nothing inside it gets formatted.
+// shortcut: nested lists render flat and there is no _emphasis_ (snake_case safety); add if transcripts need it
+function md(src){
+  const keep=[],stash=h=>`\u0001${keep.push(h)-1}\u0002`;
+  let s=esc(src).replace(/\r/g,"")
+    .replace(/^```[^\n]*\n([\s\S]*?)(?:\n```[ \t]*$|(?![\s\S]))/gm,(_,c)=>stash(`<pre><code>${c}</code></pre>`))
+    .replace(/`([^`\n]+)`/g,(_,c)=>stash(`<code>${c}</code>`));
+  return blocks(s).replace(/\u0001(\d+)\u0002/g,(_,n)=>keep[n]);
+}
+const il=t=>t
+  .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+  .replace(/\*\*([^*\n]+?)\*\*/g,"<b>$1</b>")
+  .replace(/(^|[^\w*])\*(?!\s)([^*\n]+?)\*(?!\w)/g,"$1<i>$2</i>")
+  .replace(/~~([^~\n]+?)~~/g,"<s>$1</s>");
+const LI=/^\s*([-*+]|\d+[.)])\s+(.*)$/,HR=/^\s*([-*_])(\s*\1){2,}\s*$/,ROW=/^\s*\|.*\|\s*$/,
+  SEP=/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,QT=/^&gt;\s?/,PH=/^\u0001\d+\u0002$/;
+const cells=l=>l.trim().replace(/^\||\|$/g,"").split("|").map(c=>il(c.trim()));
+function blocks(s){   // s is already escaped
+  const L=s.split("\n"),out=[];let i=0,m;
+  const starts=j=>PH.test(L[j].trim())||/^#{1,6}\s/.test(L[j])||HR.test(L[j])||LI.test(L[j])||QT.test(L[j])||(ROW.test(L[j])&&SEP.test(L[j+1]||""));
+  while(i<L.length){
+    const l=L[i];
+    if(!l.trim()){i++}
+    else if(PH.test(l.trim())){out.push(l.trim());i++}
+    else if(m=l.match(/^(#{1,6})\s+(.*)$/)){out.push(`<h${m[1].length}>${il(m[2])}</h${m[1].length}>`);i++}
+    else if(HR.test(l)){out.push("<hr>");i++}
+    else if(ROW.test(l)&&SEP.test(L[i+1]||"")){
+      const head=cells(l),rows=[];i+=2;while(i<L.length&&ROW.test(L[i]))rows.push(cells(L[i++]));
+      out.push(`<table><thead><tr>${head.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`)}
+    else if(QT.test(l)){const q=[];while(i<L.length&&QT.test(L[i]))q.push(L[i++].replace(QT,""));out.push(`<blockquote>${blocks(q.join("\n"))}</blockquote>`)}
+    else if(m=l.match(LI)){
+      const ol=/\d/.test(m[1]),items=[];
+      while(i<L.length&&(m=L[i].match(LI))){items.push(il(m[2]));i++;
+        while(i<L.length&&/^\s{2,}\S/.test(L[i])&&!LI.test(L[i]))items[items.length-1]+="<br>"+il(L[i++].trim())}
+      const n=ol?parseInt(l.trim()):1,tag=ol?"ol":"ul";
+      out.push(`<${tag}${n>1?` start="${n}"`:""}>${items.map(x=>`<li>${x}</li>`).join("")}</${tag}>`)}
+    else{const p=[];do p.push(il(L[i++]));while(i<L.length&&L[i].trim()&&!starts(i));out.push(`<p>${p.join("<br>")}</p>`)}
+  }
+  return out.join("");
+}
+const part=p=>p.k=="text"?`<div class="md">${md(p.t)}</div>`
+  :`<div class="${p.k=="tool"?"tool":"res"}">${p.k=="tool"?"⏺":"⎿"} ${esc(p.t)}</div>`;
 const home=p=>String(p||"").replace(/^\/home\/[^/]+/,"~");
 // badge "opus 5.5 · high" (claude-opus-5-5 → opus 5.5; unknown shapes pass through)
 const mdl=s=>{const m=(s.model||"").replace(/^claude-/,"").replace(/-(\d+)-(\d+)(-\d{8})?$/," $1.$2");
@@ -71,7 +136,7 @@ const key=s=>!s.live?"history":s.state||(s.status=="busy"?"working":"idle");
 async function load(){
   const r=await api("/api/sessions");if(!Array.isArray(r))return toast("✗ "+(r.error||"failed to load"));all=r;
   const c=$("#cwd"),v=c.value,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))];
-  c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");if(v)c.value=v;
+  c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");if(v)c.value=v;c.title=home(c.value);
   if(cur&&$("#peekhead")){cur=all.find(s=>s.sessionId==cur.sessionId)||cur;head()}
   render();
 }
@@ -108,7 +173,8 @@ async function peek(s){
   head();
   const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
   const msgs=await api("/api/session?id="+encodeURIComponent(s.sessionId));if(!Array.isArray(msgs))return;
-  log.innerHTML=msgs.map(m=>`<div class="msg ${m.role}">${esc(m.text)}</div>`).join("")||'<div class="empty">No transcript yet.</div>';
+  // tool results are stored as "user" records; only messages with prose get the role styling
+  log.innerHTML=msgs.map(m=>`<div class="msg ${(m.parts||[]).some(p=>p.k=="text")?esc(m.role):"tools"}">${(m.parts||[]).map(part).join("")}</div>`).join("")||'<div class="empty">No transcript yet.</div>';
   if(first||atEnd)log.scrollTop=log.scrollHeight;
 }
 async function act(a,cmd){
@@ -126,12 +192,22 @@ async function reply(){
   const r=await post("reply",{sessionId:cur.sessionId,prompt:p,model:$("#model").value,effort:$("#effort").value});$("#send").disabled=false;
   toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)$("#reply").value="";load();
 }
-$("#new").onkeydown=async e=>{if(e.key!="Enter")return;const p=e.target.value.trim();if(!p)return;
-  e.target.disabled=true;const r=await post("new",{prompt:p,cwd:$("#cwd").value,model:$("#model").value,effort:$("#effort").value});e.target.disabled=false;
-  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)e.target.value="";load()};
+const box=$("#new"),grow=()=>{box.style.height="auto";box.style.height=box.scrollHeight+2+"px"};
+async function dispatch(){
+  const p=box.value.trim();if(!p||box.disabled)return;box.disabled=$("#dispatch").disabled=true;
+  const r=await post("new",{prompt:p,cwd:$("#cwd").value,model:$("#model").value,effort:$("#effort").value});
+  box.disabled=$("#dispatch").disabled=false;
+  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok){box.value="";grow()}box.focus();load();
+}
+box.oninput=grow;
+// Enter dispatches, Shift+Enter inserts a newline; isComposing keeps IME input (e.g. CJK) from submitting
+box.onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();dispatch()}};
+$("#dispatch").onclick=dispatch;
+// keep the drawer and toast above the footer as the prompt grows
+new ResizeObserver(()=>document.documentElement.style.setProperty("--foot",$("footer").offsetHeight+"px")).observe($("footer"));
 $("#left").onclick=e=>{const r=e.target.closest(".row");r&&peek(vis[r.dataset.i])};
 $("#left").onkeydown=e=>{const r=e.target.closest(".row");if(r&&e.key=="Enter")peek(vis[r.dataset.i])};
-$("#q").oninput=render;
+$("#q").oninput=render;$("#cwd").onchange=e=>e.target.title=home(e.target.value);
 document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.key=="Escape")e.target.blur();return}
   const i=cur?vis.findIndex(s=>s.sessionId==cur.sessionId):-1;
   if(e.key=="j"||e.key=="ArrowDown"){e.preventDefault();vis[i+1]&&peek(vis[i+1])}

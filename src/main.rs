@@ -62,20 +62,25 @@ fn trunc(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-fn text_of(content: &Value) -> String {
+/// Message content as typed parts: {"k": "text"|"tool"|"result", "t": ...}, blank parts dropped.
+/// Kept separate so the UI renders Markdown only for prose, never for tool input/output.
+fn parts_of(content: &Value) -> Vec<Value> {
+    let part = |k: &str, t: String| (!t.trim().is_empty()).then(|| json!({"k": k, "t": t}));
     match content {
-        Value::String(s) => s.clone(),
+        Value::String(s) => part("text", s.clone()).into_iter().collect(),
         Value::Array(blocks) => blocks
             .iter()
             .filter_map(|b| match b["type"].as_str()? {
-                "text" => b["text"].as_str().map(str::to_owned),
-                "tool_use" => Some(format!("⏺ {} {}", b["name"].as_str().unwrap_or(""), trunc(&b["input"].to_string(), 300))),
-                "tool_result" => Some(format!("  ⎿ {}", trunc(&text_of(&b["content"]), 500))),
+                "text" => part("text", b["text"].as_str()?.to_owned()),
+                "tool_use" => part("tool", format!("{} {}", b["name"].as_str().unwrap_or(""), trunc(&b["input"].to_string(), 300))),
+                "tool_result" => {
+                    let flat: Vec<String> = parts_of(&b["content"]).iter().filter_map(|p| p["t"].as_str().map(str::to_owned)).collect();
+                    part("result", trunc(&flat.join("\n"), 500))
+                }
                 _ => None,
             })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
+            .collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -379,8 +384,8 @@ impl App {
                                 .iter()
                                 .filter(|r| is_main_msg(r))
                                 .filter_map(|r| {
-                                    let t = text_of(&r["message"]["content"]);
-                                    (!t.trim().is_empty()).then(|| json!({"role": r["type"], "ts": r["timestamp"], "text": t}))
+                                    let parts = parts_of(&r["message"]["content"]);
+                                    (!parts.is_empty()).then(|| json!({"role": r["type"], "ts": r["timestamp"], "parts": parts}))
                                 })
                                 .collect()
                         })
@@ -575,7 +580,11 @@ mod tests {
     fn text_blocks() {
         let c = json!([{"type":"text","text":"hi"},{"type":"tool_use","name":"Bash","input":{"c":1}},
                        {"type":"tool_result","content":[{"type":"text","text":"out"}]}]);
-        assert_eq!(text_of(&c), "hi\n⏺ Bash {\"c\":1}\n  ⎿ out");
-        assert_eq!(text_of(&json!("plain")), "plain");
+        assert_eq!(
+            Value::from(parts_of(&c)),
+            json!([{"k":"text","t":"hi"},{"k":"tool","t":"Bash {\"c\":1}"},{"k":"result","t":"out"}])
+        );
+        assert_eq!(Value::from(parts_of(&json!("plain"))), json!([{"k":"text","t":"plain"}]));
+        assert!(parts_of(&json!("  \n")).is_empty() && parts_of(&json!([{"type":"text","text":""}])).is_empty());
     }
 }
