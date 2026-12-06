@@ -14,7 +14,7 @@ its latest one-line status, project, age and context used (tokens the latest tur
 - Transcript peek (text, tool calls `⏺`, tool results `⎿`; long tool calls and results fold to one line, click to expand, up to 20k chars), follows output while scrolled to the bottom; new messages are appended, so a refresh never clears your text selection
 - **Dispatch** a new background agent in any known working directory (`claude --bg`)
 - **Reply** to a session — resumes it in the background (`claude --bg --resume <id>`)
-- **Answer questions** from the drawer: when a background session is waiting on a multiple-choice question, its options show as buttons; picks fill the reply box (edit or add to it, or type your own answer) and Send delivers them as a reply
+- **Answer questions** from the drawer: when a background session is waiting on a multiple-choice question, the card shows the question and the drawer shows each option as a checkbox (any number per question); type an optional note or your own answer below, and **Send answers** delivers them as a reply
 - **Model and thinking-level pickers** for dispatch and reply (`--model` fable/opus/sonnet/haiku, `--effort` low/medium/high/xhigh/max, or CLI defaults); every card shows the model and effort the session last ran with
 - **Stop** / **Remove** background sessions (`claude stop` / `claude rm`)
 - **Copy** the `claude attach <id>` / `claude --resume <id>` command

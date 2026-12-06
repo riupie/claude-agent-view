@@ -57,8 +57,11 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 .tool{color:var(--run)}.res{color:var(--dim);padding-left:14px}.tool i,.res i{color:var(--dim);font-style:normal}
 .tool summary,.res summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .x{max-height:30em;overflow:auto;margin:3px 0 6px;padding:6px 8px;color:var(--fg);background:var(--pre);border:1px solid var(--line);border-radius:4px}
-#ask:not(:empty){padding:8px 14px;border-top:1px solid var(--line)}#ask .q+.q{margin-top:10px}#ask .opt{margin-top:4px}
-#ask button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#ask:not(:empty){max-height:45vh;overflow-y:auto;padding:10px 14px;border-top:2px solid var(--warn);background:var(--t1)}
+#ask .askh{color:var(--warn);margin-bottom:6px}#ask .q{border:0;margin:0;padding:0}#ask .q+.q{margin-top:12px}#ask legend{color:var(--hi);padding:0;margin-bottom:2px}
+#ask .opt{display:flex;gap:8px;width:100%;margin-top:4px;text-align:left;background:var(--bg)}
+#ask .box{font-size:16px;line-height:1.1}#ask .box::before{content:"☐";color:var(--dim)}#ask .opt[aria-pressed=true]{border-color:var(--accent);background:var(--sel)}
+#ask .opt[aria-pressed=true] .box::before{content:"☑";color:var(--accent)}
 #replybox{display:flex;gap:6px;padding:8px 14px;border-top:1px solid var(--line)}#reply{flex:1;resize:none}
 #toast{position:fixed;bottom:calc(var(--foot,0px) + 12px);left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
 #slash{position:fixed;z-index:10;max-height:16em;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;box-shadow:0 -4px 16px var(--sh)}
@@ -161,6 +164,8 @@ const toast=m=>{const t=$("#toast");t.textContent=m;t.style.display="block";clea
 const HIST_MAX=100;
 const GROUPS=[["blocked","Needs input","◐"],["working","Working","●"],["failed","Failed","✗"],["done","Completed","✓"],["idle","Interactive","○"],["history","History","·"]];
 const key=s=>!s.live?"history":s.state||(s.status=="busy"?"working":"idle");
+// one-line status; an open question beats the job's detail (which reads "starting…" while a picker waits)
+const det=s=>s.ask?.length?"Asks: "+s.ask.map(x=>x.question).join(" · "):s.detail||"";
 // polls and actions both call load(); an answer older than the last one applied is dropped, and an
 // unreachable server is shown (header + tab title) instead of silently freezing the board
 let seq=0,applied=0,down=false;
@@ -188,7 +193,7 @@ function alertChanges(){
   const b=all.filter(s=>key(s)=="blocked");document.title=(b.length?`(${b.length}) `:"")+"Claude agents";
   if(prev&&window.Notification?.permission=="granted"&&(document.hidden||!document.hasFocus()))
     for(const s of all.filter(s=>NOTE[key(s)]&&prev.get(s.sessionId)!=key(s))){
-      const n=new Notification(NOTE[key(s)]+": "+(s.name||s.title||s.first||s.sessionId.slice(0,8)),{body:s.detail||home(s.cwd),tag:s.sessionId});
+      const n=new Notification(NOTE[key(s)]+": "+(s.name||s.title||s.first||s.sessionId.slice(0,8)),{body:det(s)||home(s.cwd),tag:s.sessionId});
       n.onclick=()=>{window.focus();peek(s);n.close()}}
   prev=new Map(all.map(s=>[s.sessionId,key(s)]));
 }
@@ -202,13 +207,13 @@ function render(){
   const f=document.activeElement?.closest?.("#left .row"),fsid=f&&vis[f.dataset.i]?.sessionId;
   const q=$("#q").value.toLowerCase();vis=[];let h="";
   for(const [k,label,gl] of GROUPS){
-    const rows=all.filter(s=>key(s)==k&&(!q||[s.name,s.title,s.first,s.detail,s.sessionId,s.cwd,...(s.tags||[])].join(" ").toLowerCase().includes(q)));
+    const rows=all.filter(s=>key(s)==k&&(!q||[s.name,s.title,s.first,det(s),s.sessionId,s.cwd,...(s.tags||[])].join(" ").toLowerCase().includes(q)));
     h+=`<section class="col" aria-label="${label}"><div class="grp s-${k}">${gl} ${label}<span class="cnt">${rows.length}</span></div><div class="cards">`;
     // shortcut: History shows the newest HIST_MAX; older ones are reached through the filter. Page it if that's not enough
     for(const s of k=="history"?rows.slice(0,HIST_MAX):rows){vis.push(s);
       h+=`<div class="row s-${esc(k)} ${cur&&cur.sessionId==s.sessionId?"sel":""}" tabindex="0" data-i="${vis.length-1}">
        <span class="g gl">${gl}</span><span class="n">${esc(s.name||s.title||s.first||s.sessionId.slice(0,8))}</span>
-       <span class="d">${esc(s.detail||(s.name?s.title:"")||s.first||"")}</span>
+       <span class="d">${esc(det(s)||(s.name?s.title:"")||s.first||"")}</span>
        <span class="t">${mdl(s)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.ctx?" · "+ctx(s):""}${s.tags?.length?"<br>"+s.tags.map(t=>chip(t)).join(""):""}</span></div>`}
     if(k=="history"&&rows.length>HIST_MAX)h+=`<div class="empty">+${rows.length-HIST_MAX} older: use the filter</div>`;
     h+=`</div></section>`}
@@ -222,7 +227,7 @@ function head(){
   const cmd=bg?`claude attach ${sq(s.id)}`:`${s.cwd?`cd ${sq(s.cwd)} && `:""}claude --resume ${sq(s.sessionId)}`;
   $("#peekhead").innerHTML=`<button id="close" data-a="close" aria-label="Close">✕</button><h2 class="s-${esc(k)}">${esc(s.name||s.title||s.first||s.sessionId)}</h2>
    <div class="t">${mdl(s)}${esc(k)}${s.kind?" · "+esc(s.kind):""} · ${esc(home(s.cwd))} · ${esc(s.sessionId.slice(0,8))}${s.ctx?" · "+ctx(s):""}${s.out?` · <span title="output tokens, whole session">${kt(s.out)} out</span>`:""}</div>
-   ${s.detail?`<div style="margin-top:6px">${esc(s.detail)}</div>`:""}
+   ${s.detail&&!s.ask?.length?`<div style="margin-top:6px">${esc(s.detail)}</div>`:""}
    <div class="acts"><button data-a="copy" title="${esc(cmd)}">Copy ${bg?"attach":"resume"} cmd</button>
     ${bg?`<button data-a="stop" ${busy?"":"disabled"}>Stop</button><button data-a="rm">Remove from list</button>`:""}
     <button data-a="trash" ${busy?"disabled":""}>Trash transcript</button></div>`;
@@ -280,28 +285,33 @@ async function act(a,cmd){
 }
 function closeDrawer(){cur=null;$("#right").classList.remove("open");$("#right").innerHTML="";render()}
 async function reply(){
-  const p=$("#reply").value.trim();if(!p||!cur)return;$("#send").disabled=true;
+  const p=replyText(ask&&answerText(ask,ans),$("#reply").value.trim());if(!p||!cur)return;$("#send").disabled=true;
   const r=await post("reply",{sessionId:cur.sessionId,prompt:p,model:$("#model").value,effort:$("#effort").value});$("#send").disabled=false;
-  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)$("#reply").value="";load();
+  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok){$("#reply").value="";askKey=undefined;drawAsk(cur.ask)}load();
 }
-// A background session's open question (s.ask, from its job state) becomes option buttons. There is no CLI call
-// to answer the picker itself, so picks are written into the reply box and Send delivers them like any reply
-// (stop + resume with the text, which therefore names each question); "Other" is just typing.
+// A background session's open question (s.ask, from its job state) becomes a checklist. The CLI's saved copy
+// drops multiSelect, so every question takes any number of picks. There is no CLI call to answer the picker
+// itself: Send turns the picks (plus any note typed below) into a reply (stop + resume with the text, which
+// therefore names each question).
 const answerText=(q,ans)=>{const a=q.map((x,i)=>ans[i].size?`"${x.question}"="${[...ans[i]].join(", ")}"`:"").filter(Boolean);
   return a.length?"My answers to your questions:\n"+a.join("\n"):""};
+const replyText=(a,note)=>[a,note].filter(Boolean).join("\n\n");
 let ask=null,askKey,ans=[];
 function drawAsk(q){
   const k=JSON.stringify(q||null);if(k===askKey)return; // same question on every poll: keep the picks
-  askKey=k;ask=q;ans=(q||[]).map(()=>new Set());
-  $("#ask").innerHTML=(q||[]).map((x,i)=>`<div class="q">${x.header?`<span class="mdl">${esc(x.header)}</span>`:""}${esc(x.question)}${x.multiSelect?' <span class="t">(pick any)</span>':""}
-   ${(x.options||[]).map((o,j)=>`<div class="opt"><button data-q="${i}" data-o="${j}" aria-pressed="false">${esc(o.label)}</button> <span class="t">${esc(o.description||"")}</span></div>`).join("")}</div>`).join("");
+  askKey=k;ask=q?.length?q:null;ans=(q||[]).map(()=>new Set());const n=ask?.length;
+  $("#reply").placeholder=ask?"Optional note, or your own answer if no option fits (Ctrl+Enter)":"Reply — resumes this session in the background (Ctrl+Enter)";
+  $("#send").textContent=ask?"Send answers":"Send";
+  $("#ask").innerHTML=ask?`<div class="askh">◐ Waiting for your answer${n>1?` · ${n} questions`:""} · pick one or more, then Send answers <span id="askn"></span></div>`
+   +ask.map((x,i)=>`<fieldset class="q"><legend>${n>1?`${i+1}. `:""}${esc(x.question)}</legend>
+   ${(x.options||[]).map((o,j)=>`<button class="opt" data-q="${i}" data-o="${j}" aria-pressed="false"><span class="box"></span><span><b>${esc(o.label)}</b>${o.description?`<br><span class="t">${esc(o.description)}</span>`:""}</span></button>`).join("")}</fieldset>`).join(""):"";
+  askCount();
 }
+const askCount=()=>{const c=$("#askn");if(c)c.textContent=ask.length>1?`(${ans.filter(s=>s.size).length}/${ask.length} answered)`:""};
 function pickAnswer(e){
   const b=e.target.closest("[data-o]");if(!b||!ask)return;
-  const i=+b.dataset.q,x=ask[i],lab=j=>x.options[j].label,l=lab(+b.dataset.o),s=ans[i];
-  if(s.has(l))s.delete(l);else{if(!x.multiSelect)s.clear();s.add(l)}
-  $("#ask").querySelectorAll(`[data-q="${i}"]`).forEach(o=>o.setAttribute("aria-pressed",s.has(lab(+o.dataset.o))));
-  $("#reply").value=answerText(ask,ans);$("#reply").focus();
+  const i=+b.dataset.q,l=ask[i].options[+b.dataset.o].label,s=ans[i];
+  s.has(l)?s.delete(l):s.add(l);b.setAttribute("aria-pressed",s.has(l));askCount();
 }
 // "/" menu: the CLI's own skill list from the newest transcript in the cwd, fetched once per cwd per page load
 const skillCache={};
