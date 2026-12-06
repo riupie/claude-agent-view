@@ -57,6 +57,8 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 .tool{color:var(--run)}.res{color:var(--dim);padding-left:14px}.tool i,.res i{color:var(--dim);font-style:normal}
 .tool summary,.res summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .x{max-height:30em;overflow:auto;margin:3px 0 6px;padding:6px 8px;color:var(--fg);background:var(--pre);border:1px solid var(--line);border-radius:4px}
+#ask:not(:empty){padding:8px 14px;border-top:1px solid var(--line)}#ask .q+.q{margin-top:10px}#ask .opt{margin-top:4px}
+#ask button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 #replybox{display:flex;gap:6px;padding:8px 14px;border-top:1px solid var(--line)}#reply{flex:1;resize:none}
 #toast{position:fixed;bottom:calc(var(--foot,0px) + 12px);left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
 #slash{position:fixed;z-index:10;max-height:16em;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;box-shadow:0 -4px 16px var(--sh)}
@@ -225,7 +227,7 @@ function head(){
     ${bg?`<button data-a="stop" ${busy?"":"disabled"}>Stop</button><button data-a="rm">Remove from list</button>`:""}
     <button data-a="trash" ${busy?"disabled":""}>Trash transcript</button></div>`;
   $("#peekhead").onclick=e=>{const a=e.target.dataset.a;a&&act(a,cmd)};
-  drawTags();
+  drawTags();drawAsk(s.ask);
 }
 // tag row lives outside #peekhead so the 3 s refresh never wipes what is being typed
 function drawTags(){const c=$("#tagchips");if(c&&cur)c.innerHTML=(cur.tags||[]).map(t=>chip(t,1)).join("")}
@@ -244,7 +246,7 @@ const tagSrc=v=>{v=v.trim().toLowerCase();if(!v)return null;const have=cur?.tags
 async function peek(s){
   const first=!cur||cur.sessionId!=s.sessionId||!$("#peekhead");cur=s;render();$("#right").classList.add("open");
   if(first){$("#right").innerHTML=`<div id="peekhead"></div>
-   <div id="tagrow"><span id="tagchips"></span><input id="tagin" maxlength="32" placeholder="+ tag (l)" aria-label="Add tag"></div><div id="log"></div>
+   <div id="tagrow"><span id="tagchips"></span><input id="tagin" maxlength="32" placeholder="+ tag (l)" aria-label="Add tag"></div><div id="log"></div><div id="ask" aria-label="Pending question"></div>
    <div id="replybox"><textarea id="reply" rows="2" placeholder="Reply — resumes this session in the background (Ctrl+Enter)"></textarea><button class="pri" id="send">Send</button></div>`;
    const sk=slash($("#reply"),()=>cur?.cwd||"");
    $("#send").onclick=reply;$("#reply").onkeydown=e=>{if(!sk(e)&&e.key=="Enter"&&(e.ctrlKey||e.metaKey))reply()};
@@ -252,7 +254,8 @@ async function peek(s){
    tin.onkeydown=e=>{if(tk(e)||e.isComposing)return;
      if(e.key=="Enter"||e.key==","){e.preventDefault();addTag(tin.value);tin.value=""}
      else if(e.key=="Backspace"&&!tin.value&&cur?.tags?.length){e.preventDefault();saveTags(cur.tags.slice(0,-1))}};
-   $("#tagchips").onclick=e=>{const t=e.target.dataset.t;t&&saveTags(cur.tags.filter(x=>x!=t))}}
+   $("#tagchips").onclick=e=>{const t=e.target.dataset.t;t&&saveTags(cur.tags.filter(x=>x!=t))};
+   askKey=undefined;$("#ask").onclick=pickAnswer}
   head();
   const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40,from=log._off||0;
   // transcripts are append-only: the server sends only what was written after byte `from`, and it is
@@ -280,6 +283,25 @@ async function reply(){
   const p=$("#reply").value.trim();if(!p||!cur)return;$("#send").disabled=true;
   const r=await post("reply",{sessionId:cur.sessionId,prompt:p,model:$("#model").value,effort:$("#effort").value});$("#send").disabled=false;
   toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)$("#reply").value="";load();
+}
+// A background session's open question (s.ask, from its job state) becomes option buttons. There is no CLI call
+// to answer the picker itself, so picks are written into the reply box and Send delivers them like any reply
+// (stop + resume with the text, which therefore names each question); "Other" is just typing.
+const answerText=(q,ans)=>{const a=q.map((x,i)=>ans[i].size?`"${x.question}"="${[...ans[i]].join(", ")}"`:"").filter(Boolean);
+  return a.length?"My answers to your questions:\n"+a.join("\n"):""};
+let ask=null,askKey,ans=[];
+function drawAsk(q){
+  const k=JSON.stringify(q||null);if(k===askKey)return; // same question on every poll: keep the picks
+  askKey=k;ask=q;ans=(q||[]).map(()=>new Set());
+  $("#ask").innerHTML=(q||[]).map((x,i)=>`<div class="q">${x.header?`<span class="mdl">${esc(x.header)}</span>`:""}${esc(x.question)}${x.multiSelect?' <span class="t">(pick any)</span>':""}
+   ${(x.options||[]).map((o,j)=>`<div class="opt"><button data-q="${i}" data-o="${j}" aria-pressed="false">${esc(o.label)}</button> <span class="t">${esc(o.description||"")}</span></div>`).join("")}</div>`).join("");
+}
+function pickAnswer(e){
+  const b=e.target.closest("[data-o]");if(!b||!ask)return;
+  const i=+b.dataset.q,x=ask[i],lab=j=>x.options[j].label,l=lab(+b.dataset.o),s=ans[i];
+  if(s.has(l))s.delete(l);else{if(!x.multiSelect)s.clear();s.add(l)}
+  $("#ask").querySelectorAll(`[data-q="${i}"]`).forEach(o=>o.setAttribute("aria-pressed",s.has(lab(+o.dataset.o))));
+  $("#reply").value=answerText(ask,ans);$("#reply").focus();
 }
 // "/" menu: the CLI's own skill list from the newest transcript in the cwd, fetched once per cwd per page load
 const skillCache={};

@@ -286,12 +286,12 @@ impl App {
         g.1.clone()
     }
 
-    fn job_detail(&self, short: &str) -> String {
-        // shortcut: reads the CLI's internal job state for the one-line status; drop if `agents --json` adds it
+    fn job_state(&self, short: &str) -> Value {
+        // shortcut: reads the CLI's internal job state for the one-line status and an open question (the
+        // picker is not in the transcript until answered); drop if `agents --json` adds them
         fs::read(self.home.join("jobs").join(short).join("state.json"))
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| v["detail"].as_str().map(str::to_owned))
             .unwrap_or_default()
     }
 
@@ -324,7 +324,12 @@ impl App {
                 r.insert("cwd".into(), json!(c));
             }
             if let Some(id) = a["id"].as_str().filter(|s| is_short(s)) {
-                r.insert("detail".into(), json!(self.job_detail(id)));
+                let st = self.job_state(id);
+                r.insert("detail".into(), json!(st["detail"].as_str().unwrap_or("")));
+                // only while blocked, in case a stale `block` outlives the question
+                if let Some(q) = st["block"]["questions"].as_array().filter(|q| !q.is_empty() && a["state"] == "blocked") {
+                    r.insert("ask".into(), json!(q));
+                }
             }
         }
         let tags = self.read_tags().unwrap_or_else(|e| {
