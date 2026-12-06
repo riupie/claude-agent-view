@@ -1,0 +1,92 @@
+# claude-agent-view
+
+A local kanban web UI for [Claude Code](https://code.claude.com) sessions — like `claude agents`, in your browser.
+One static binary, no runtime dependencies, loopback only.
+
+Columns: **Needs input · Working · Failed · Completed · Interactive · History**. Cards show the session name,
+its latest one-line status, project, age and token use. Click a card to open a drawer with the transcript and actions.
+
+## Features
+
+- Live board of background and interactive sessions, refreshed every 3 s
+- Full history of past sessions from `~/.claude/projects/*/*.jsonl`
+- Transcript peek (text, tool calls `⏺`, tool results `⎿`), follows output while scrolled to the bottom
+- **Dispatch** a new background agent in any known working directory (`claude --bg`)
+- **Reply** to a session — resumes it in the background (`claude --bg --resume <id>`)
+- **Stop** / **Remove** background sessions (`claude stop` / `claude rm`)
+- **Copy** the `claude attach <id>` / `claude --resume <id>` command
+- **Trash** a transcript (moved, never deleted)
+- Keyboard: `j`/`k` move · `Enter` open · `Esc` close · `/` filter · `n` new agent · `r` reply
+
+## Install
+
+Requires the `claude` CLI on `PATH` (tested with Claude Code 2.1.337).
+
+**With a Rust toolchain:**
+
+```bash
+cargo build --release
+install -m 755 target/release/claude-sessions-ui ~/.local/bin/
+```
+
+**Without Rust on the host** — static musl binary via Podman (or Docker):
+
+```bash
+podman run --rm -v "$PWD":/src:Z -w /src docker.io/library/rust:alpine \
+  sh -c 'apk add -q musl-dev && cargo build --release'
+install -m 755 target/release/claude-sessions-ui ~/.local/bin/
+```
+
+The musl build is fully static (~1 MB) and runs on any x86-64 Linux. The HTML page is embedded in the binary.
+
+## Usage
+
+```bash
+claude-sessions-ui          # http://localhost:8765
+claude-sessions-ui 9000     # custom port
+```
+
+Binds `127.0.0.1` and `[::1]` only — never `0.0.0.0`.
+
+## How it works
+
+| Data | Source |
+|---|---|
+| Live sessions, state, kind | `claude agents --json --all` (cached 2 s) |
+| One-line status of background jobs | `~/.claude/jobs/<id>/state.json` → `detail` |
+| History, titles, transcripts, tokens | `~/.claude/projects/<project>/<session>.jsonl` |
+
+All actions shell out to the `claude` CLI with an argument vector (no shell).
+
+**Trash** moves `<session>.jsonl` (and its sibling subagent directory, if any) to
+`~/.claude/session-trash/<project>/<session>.<unix-epoch>.jsonl`. Restore by moving it back.
+Trash is refused while the session is busy.
+
+## Security
+
+It reads your transcripts and can start Claude sessions, so it is locked to your machine:
+
+- Listens on loopback only.
+- Rejects any request whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]` on the configured port
+  (blocks DNS-rebinding from web pages).
+- Mutating requests are `POST` and require an `X-CSUI: 1` header, which forces a CORS preflight that is never
+  granted — other sites cannot trigger actions.
+- Session ids must be UUIDs, background ids 8 hex chars; dispatch only into working directories that already
+  appear in your sessions.
+
+No authentication: any local user/process that can reach the port can use it.
+
+## Caveats
+
+- The status line reads Claude Code's internal job state file; it may break on a CLI update (the rest keeps working).
+- Replying to a session that is still running may start a copy rather than continue it — the CLI's output is shown.
+- Token counts include cached input, so they are far above billed usage.
+- Don't trash the session you are currently typing in.
+
+## Development
+
+```bash
+cargo test      # validators and transcript parsing
+```
+
+Source: `src/main.rs` (server), `src/index.html` (UI, embedded via `include_str!`).
