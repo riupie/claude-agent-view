@@ -306,8 +306,36 @@ impl App {
                 else {
                     return bad("session not found or its cwd is unknown");
                 };
+                // `--bg --resume` only continues a session whose process has exited; on a live one it
+                // silently starts a copy under a new id, so the reply never shows up in this session.
+                let live = self.live_agents().into_iter().find(|a| a["sessionId"] == sid.as_str() && !a["status"].is_null());
+                let mut note = "";
+                if let Some(a) = live {
+                    if a["kind"] != "background" {
+                        return (409, json!({"error": "session is open in a terminal; reply there (resuming it here would start a copy)"}));
+                    }
+                    if a["status"] == "busy" {
+                        return (409, json!({"error": "session is working; wait until it finishes, or stop it first"}));
+                    }
+                    let Some(short) = a["id"].as_str().filter(|s| is_short(s)).map(str::to_owned) else {
+                        return (500, json!({"error": "background session has no id"}));
+                    };
+                    let (ok, out) = self.cli(vec!["stop".into(), short], None); // conversation is kept
+                    if !ok {
+                        return (500, json!({"ok": false, "output": out}));
+                    }
+                }
+                let is_bg = self.live_agents().iter().any(|a| a["sessionId"] == sid.as_str() && a["kind"] == "background");
+                if is_bg {
+                    // a background session keeps its saved options; passing --model/--effort would start a copy
+                    if bg.len() > 1 {
+                        note = "\nnote: model/effort ignored, background sessions keep the options they were started with";
+                    }
+                    bg.truncate(1);
+                }
                 bg.extend(["--resume".into(), sid, "--".into(), prompt]);
-                self.cli(bg, Some(cwd))
+                let (ok, out) = self.cli(bg, Some(cwd));
+                (ok, format!("{out}{note}"))
             }
             "stop" | "rm" => {
                 if !is_short(&short) {
