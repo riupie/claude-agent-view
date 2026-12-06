@@ -10,7 +10,7 @@ its latest one-line status, project, age and token use. Click a card to open a d
 
 - Live board of background and interactive sessions, refreshed every 3 s
 - Full history of past sessions from `~/.claude/projects/*/*.jsonl`
-- Transcript peek (text, tool calls `⏺`, tool results `⎿`), follows output while scrolled to the bottom
+- Transcript peek (text, tool calls `⏺`, tool results `⎿`), follows output while scrolled to the bottom; new messages are appended, so a refresh never clears your text selection
 - **Dispatch** a new background agent in any known working directory (`claude --bg`)
 - **Reply** to a session — resumes it in the background (`claude --bg --resume <id>`)
 - **Model and thinking-level pickers** for dispatch and reply (`--model` fable/opus/sonnet/haiku, `--effort` low/medium/high/xhigh/max, or CLI defaults); every card shows the model and effort the session last ran with

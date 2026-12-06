@@ -216,7 +216,12 @@ async function peek(s){
   const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
   const msgs=await api("/api/session?id="+encodeURIComponent(s.sessionId));if(!Array.isArray(msgs))return;
   // tool results are stored as "user" records; only messages with prose get the role styling
-  log.innerHTML=msgs.map(m=>`<div class="msg ${(m.parts||[]).some(p=>p.k=="text")?esc(m.role):"tools"}">${(m.parts||[]).map(part).join("")}</div>`).join("")||'<div class="empty">No transcript yet.</div>';
+  const row=m=>`<div class="msg ${(m.parts||[]).some(p=>p.k=="text")?esc(m.role):"tools"}">${(m.parts||[]).map(part).join("")}</div>`;
+  // transcripts are append-only: add just the new messages so a poll never wipes the reader's selection
+  if(first||!log._n||msgs.length<log._n)log.innerHTML=msgs.map(row).join("")||'<div class="empty">No transcript yet.</div>';
+  else if(msgs.length>log._n)log.insertAdjacentHTML("beforeend",msgs.slice(log._n).map(row).join(""));
+  else return;
+  log._n=msgs.length;
   if(first||atEnd)log.scrollTop=log.scrollHeight;
 }
 async function act(a,cmd){
