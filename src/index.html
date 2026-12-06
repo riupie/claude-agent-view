@@ -302,5 +302,9 @@ document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.k
   else if(e.key=="t")$("#theme").click();
   else if(e.key=="r"&&cur){e.preventDefault();$("#reply")?.focus()}
   else if(e.key=="l"&&cur){e.preventDefault();$("#tagin")?.focus()}};
-setInterval(()=>{load().then(()=>cur&&key(cur)!="history"&&peek(cur))},3000);load();
+// hidden tab: poll every 30 s instead of 3 s (each poll runs `claude agents`), still enough for the
+// needs-input notification; no transcript refresh until shown, then refresh at once
+let last=0;const tick=()=>{last=Date.now();return load().then(()=>!document.hidden&&cur&&key(cur)!="history"&&peek(cur))};
+setInterval(()=>(!document.hidden||Date.now()-last>=30000)&&tick(),3000);
+document.onvisibilitychange=()=>document.hidden||tick();
 </script></body></html>
