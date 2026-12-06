@@ -67,7 +67,7 @@ The musl build is fully static (~1 MB) and runs on any x86-64 Linux. The HTML pa
 ## Usage
 
 ```bash
-claude-sessions-ui          # http://localhost:8765
+claude-sessions-ui          # prints http://localhost:8765/#<token>; open that URL
 claude-sessions-ui 9000     # custom port
 ```
 
@@ -94,12 +94,14 @@ It reads your transcripts and can start Claude sessions, so it is locked to your
 - Listens on loopback only.
 - Rejects any request whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]` on the configured port
   (blocks DNS-rebinding from web pages).
-- Mutating requests are `POST` and require an `X-CSUI: 1` header, which forces a CORS preflight that is never
-  granted — other sites cannot trigger actions.
+- Every `/api/` request must carry a random per-launch token (printed at startup in the URL fragment) in an
+  `X-CSUI` header. Other local users/processes cannot read transcripts or start sessions without it, and the
+  custom header forces a CORS preflight that is never granted, so other sites cannot either.
+- Responses forbid framing (clickjacking) and restrict the page to talking to this server (CSP).
 - Session ids must be UUIDs, background ids 8 hex chars; dispatch only into working directories that already
   appear in your sessions.
 
-No authentication: any local user/process that can reach the port can use it.
+The token changes on every launch; anyone who can read the process's stdout (or your browser history) can use it.
 
 ## Caveats
 

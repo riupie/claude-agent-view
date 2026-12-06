@@ -60,12 +60,16 @@ const home=p=>String(p||"").replace(/^\/home\/[^/]+/,"~");
 const mdl=s=>{const m=(s.model||"").replace(/^claude-/,"").replace(/-(\d+)-(\d+)(-\d{8})?$/," $1.$2");
   const t=[m,s.effort].filter(Boolean).join(" · ");return t?`<span class="mdl">${esc(t)}</span>`:""};
 const ago=t=>{const s=Date.now()/1e3-t;return s<60?"now":s<3600?Math.round(s/60)+"m":s<86400?Math.round(s/3600)+"h":Math.round(s/86400)+"d"};
-const post=(a,b)=>fetch("/api/"+a,{method:"POST",headers:{"X-CSUI":"1","Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
+// per-launch token from the URL printed at startup (#<token>); every /api/ call must carry it
+const TOK=location.hash.slice(1);
+const api=(u,o={})=>fetch(u,{...o,headers:{"X-CSUI":TOK,...o.headers}}).then(r=>r.json());
+const post=(a,b)=>api("/api/"+a,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+const sq=s=>"'"+String(s).replace(/'/g,"'\\''")+"'"; // POSIX shell single-quote
 const toast=m=>{const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",6000)};
 const GROUPS=[["blocked","Needs input","◐"],["working","Working","●"],["failed","Failed","✗"],["done","Completed","✓"],["idle","Interactive","○"],["history","History","·"]];
 const key=s=>!s.live?"history":s.state||(s.status=="busy"?"working":"idle");
 async function load(){
-  all=await (await fetch("/api/sessions")).json();
+  const r=await api("/api/sessions");if(!Array.isArray(r))return toast("✗ "+(r.error||"failed to load"));all=r;
   const c=$("#cwd"),v=c.value,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))];
   c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");if(v)c.value=v;
   if(cur&&$("#peekhead")){cur=all.find(s=>s.sessionId==cur.sessionId)||cur;head()}
@@ -77,7 +81,7 @@ function render(){
     const rows=all.filter(s=>key(s)==k&&(!q||[s.name,s.title,s.first,s.detail,s.sessionId,s.cwd].join(" ").toLowerCase().includes(q)));
     h+=`<section class="col" aria-label="${label}"><div class="grp s-${k}">${gl} ${label}<span class="cnt">${rows.length}</span></div><div class="cards">`;
     for(const s of rows){vis.push(s);
-      h+=`<div class="row s-${k} ${cur&&cur.sessionId==s.sessionId?"sel":""}" tabindex="0" data-i="${vis.length-1}">
+      h+=`<div class="row s-${esc(k)} ${cur&&cur.sessionId==s.sessionId?"sel":""}" tabindex="0" data-i="${vis.length-1}">
        <span class="g gl">${gl}</span><span class="n">${esc(s.name||s.title||s.first||s.sessionId.slice(0,8))}</span>
        <span class="d">${esc(s.detail||(s.name?s.title:"")||s.first||"")}</span>
        <span class="t">${mdl(s)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</span></div>`}
@@ -87,9 +91,9 @@ function render(){
 }
 function head(){
   const s=cur,k=key(s),bg=s.kind=="background",busy=s.status=="busy";
-  const cmd=bg?`claude attach ${s.id}`:`cd ${s.cwd||"~"} && claude --resume ${s.sessionId}`;
-  $("#peekhead").innerHTML=`<button id="close" data-a="close" aria-label="Close">✕</button><h2 class="s-${k}">${esc(s.name||s.title||s.first||s.sessionId)}</h2>
-   <div class="t">${mdl(s)}${esc(k)}${s.kind?" · "+s.kind:""} · ${esc(home(s.cwd))} · ${s.sessionId.slice(0,8)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</div>
+  const cmd=bg?`claude attach ${sq(s.id)}`:`${s.cwd?`cd ${sq(s.cwd)} && `:""}claude --resume ${sq(s.sessionId)}`;
+  $("#peekhead").innerHTML=`<button id="close" data-a="close" aria-label="Close">✕</button><h2 class="s-${esc(k)}">${esc(s.name||s.title||s.first||s.sessionId)}</h2>
+   <div class="t">${mdl(s)}${esc(k)}${s.kind?" · "+esc(s.kind):""} · ${esc(home(s.cwd))} · ${esc(s.sessionId.slice(0,8))}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</div>
    ${s.detail?`<div style="margin-top:6px">${esc(s.detail)}</div>`:""}
    <div class="acts"><button data-a="copy" title="${esc(cmd)}">Copy ${bg?"attach":"resume"} cmd</button>
     ${bg?`<button data-a="stop" ${busy?"":"disabled"}>Stop</button><button data-a="rm">Remove from list</button>`:""}
@@ -103,7 +107,7 @@ async function peek(s){
    $("#send").onclick=reply;$("#reply").onkeydown=e=>{if(e.key=="Enter"&&(e.ctrlKey||e.metaKey))reply()}}
   head();
   const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
-  const msgs=await (await fetch("/api/session?id="+s.sessionId)).json();
+  const msgs=await api("/api/session?id="+encodeURIComponent(s.sessionId));if(!Array.isArray(msgs))return;
   log.innerHTML=msgs.map(m=>`<div class="msg ${m.role}">${esc(m.text)}</div>`).join("")||'<div class="empty">No transcript yet.</div>';
   if(first||atEnd)log.scrollTop=log.scrollHeight;
 }
