@@ -11,7 +11,11 @@ header b{color:var(--accent)}
 input,select,button,textarea{font:inherit;color:var(--fg);background:var(--sel);border:1px solid var(--line);border-radius:4px;padding:5px 8px}
 button{cursor:pointer}button:hover{border-color:var(--dim)}button:disabled{opacity:.4;cursor:default}
 button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
-#new{flex:1}
+#q{margin-left:auto;width:180px}
+footer{display:flex;gap:8px;align-items:flex-end;padding:8px 12px;border-top:1px solid var(--line)}
+#new{flex:1;resize:none;min-height:32px;max-height:40vh;overflow-y:auto;line-height:1.45}
+footer .opts{display:flex;gap:6px;align-items:center;flex:none}
+#cwd{max-width:240px;text-overflow:ellipsis}
 #left{flex:1;min-height:0;display:flex;gap:10px;padding:10px;overflow-x:auto}
 .col{flex:1 0 220px;display:flex;flex-direction:column;min-height:0;background:#ffffff05;border:1px solid var(--line);border-radius:6px}
 .grp{padding:8px 10px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--line);display:flex;gap:6px}
@@ -24,7 +28,7 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
 .cnt{margin-left:auto}
 .s-working,.s-busy{color:var(--run)}.s-blocked{color:var(--warn)}.s-done{color:var(--ok)}.s-failed{color:var(--err)}.s-idle,.s-history{color:var(--dim)}
 .s-working .gl,.s-busy .gl{animation:p 1.2s infinite}@keyframes p{50%{opacity:.3}}
-#right{position:fixed;top:45px;right:0;bottom:0;width:min(720px,55vw);background:var(--bg);border-left:1px solid var(--line);
+#right{position:fixed;top:45px;right:0;bottom:var(--foot,0px);width:min(720px,55vw);background:var(--bg);border-left:1px solid var(--line);
  box-shadow:-8px 0 24px #0008;display:flex;flex-direction:column;min-height:0;transform:translateX(105%);transition:transform .15s}
 #right.open{transform:none}#close{float:right}
 #peekhead{padding:10px 14px;border-bottom:1px solid var(--line)}
@@ -35,11 +39,17 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
 .msg.user::before{content:"> ";color:var(--accent)}.msg.user{color:#fff}
 .msg.assistant{color:var(--fg)}
 #replybox{display:flex;gap:6px;padding:8px 14px;border-top:1px solid var(--line)}#reply{flex:1;resize:none}
-#toast{position:fixed;bottom:12px;left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
+#toast{position:fixed;bottom:calc(var(--foot,0px) + 12px);left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
 .empty{color:var(--dim);padding:20px 14px}kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
 </style></head><body>
 <header><b>✻ agents</b>
- <input id="new" placeholder="New background agent — describe the task, Enter to dispatch" aria-label="New agent prompt">
+ <input id="q" type="search" placeholder="/ filter" aria-label="Filter">
+</header>
+<div id="left" aria-label="Sessions board"></div>
+<div id="right" aria-label="Session details"></div>
+<footer>
+ <textarea id="new" rows="1" placeholder="New background agent — describe the task  (Enter dispatch · Shift+Enter new line)" aria-label="New agent prompt"></textarea>
+ <div class="opts">
  <select id="model" aria-label="Model for new agents and replies" title="Model for new agents and replies">
   <option value="">default model</option><option value="fable">fable</option><option value="opus">opus</option>
   <option value="sonnet">sonnet</option><option value="haiku">haiku</option></select>
@@ -47,10 +57,9 @@ button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
   <option value="">default effort</option><option value="low">low</option><option value="medium">medium</option>
   <option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select>
  <select id="cwd" aria-label="Working directory"></select>
- <input id="q" type="search" placeholder="/ filter" aria-label="Filter" style="width:140px">
-</header>
-<div id="left" aria-label="Sessions board"></div>
-<div id="right" aria-label="Session details"></div>
+ <button class="pri" id="dispatch">Dispatch</button>
+ </div>
+</footer>
 <div id="toast" role="status"></div>
 <script>
 const $=s=>document.querySelector(s);let all=[],cur=null,vis=[];
@@ -71,7 +80,7 @@ const key=s=>!s.live?"history":s.state||(s.status=="busy"?"working":"idle");
 async function load(){
   const r=await api("/api/sessions");if(!Array.isArray(r))return toast("✗ "+(r.error||"failed to load"));all=r;
   const c=$("#cwd"),v=c.value,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))];
-  c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");if(v)c.value=v;
+  c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");if(v)c.value=v;c.title=home(c.value);
   if(cur&&$("#peekhead")){cur=all.find(s=>s.sessionId==cur.sessionId)||cur;head()}
   render();
 }
@@ -126,12 +135,22 @@ async function reply(){
   const r=await post("reply",{sessionId:cur.sessionId,prompt:p,model:$("#model").value,effort:$("#effort").value});$("#send").disabled=false;
   toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)$("#reply").value="";load();
 }
-$("#new").onkeydown=async e=>{if(e.key!="Enter")return;const p=e.target.value.trim();if(!p)return;
-  e.target.disabled=true;const r=await post("new",{prompt:p,cwd:$("#cwd").value,model:$("#model").value,effort:$("#effort").value});e.target.disabled=false;
-  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)e.target.value="";load()};
+const box=$("#new"),grow=()=>{box.style.height="auto";box.style.height=box.scrollHeight+2+"px"};
+async function dispatch(){
+  const p=box.value.trim();if(!p||box.disabled)return;box.disabled=$("#dispatch").disabled=true;
+  const r=await post("new",{prompt:p,cwd:$("#cwd").value,model:$("#model").value,effort:$("#effort").value});
+  box.disabled=$("#dispatch").disabled=false;
+  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok){box.value="";grow()}box.focus();load();
+}
+box.oninput=grow;
+// Enter dispatches, Shift+Enter inserts a newline; isComposing keeps IME input (e.g. CJK) from submitting
+box.onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();dispatch()}};
+$("#dispatch").onclick=dispatch;
+// keep the drawer and toast above the footer as the prompt grows
+new ResizeObserver(()=>document.documentElement.style.setProperty("--foot",$("footer").offsetHeight+"px")).observe($("footer"));
 $("#left").onclick=e=>{const r=e.target.closest(".row");r&&peek(vis[r.dataset.i])};
 $("#left").onkeydown=e=>{const r=e.target.closest(".row");if(r&&e.key=="Enter")peek(vis[r.dataset.i])};
-$("#q").oninput=render;
+$("#q").oninput=render;$("#cwd").onchange=e=>e.target.title=home(e.target.value);
 document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.key=="Escape")e.target.blur();return}
   const i=cur?vis.findIndex(s=>s.sessionId==cur.sessionId):-1;
   if(e.key=="j"||e.key=="ArrowDown"){e.preventDefault();vis[i+1]&&peek(vis[i+1])}
