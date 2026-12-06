@@ -11,7 +11,7 @@ document.documentElement.dataset.theme=localStorage.theme||(matchMedia("(prefers
 body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-monospace,"JetBrains Mono",Menlo,monospace;
  display:flex;flex-direction:column;height:100vh}
 header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
-header b{color:var(--accent)}
+header b{color:var(--accent)}body.down header b::after{content:"  ⚠ disconnected";color:var(--err)}
 input,select,button,textarea{font:inherit;color:var(--fg);background:var(--sel);border:1px solid var(--line);border-radius:4px;padding:5px 8px}
 button{cursor:pointer}button:hover{border-color:var(--dim)}button:disabled{opacity:.4;cursor:default}
 button.pri{background:var(--accent);color:var(--bg);border-color:var(--accent)}
@@ -151,8 +151,17 @@ const sq=s=>"'"+String(s).replace(/'/g,"'\\''")+"'"; // POSIX shell single-quote
 const toast=m=>{const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",6000)};
 const GROUPS=[["blocked","Needs input","◐"],["working","Working","●"],["failed","Failed","✗"],["done","Completed","✓"],["idle","Interactive","○"],["history","History","·"]];
 const key=s=>!s.live?"history":s.state||(s.status=="busy"?"working":"idle");
+// polls and actions both call load(); an answer older than the last one applied is dropped, and an
+// unreachable server is shown (header + tab title) instead of silently freezing the board
+let seq=0,applied=0,down=false;
+const conn=ok=>{if(ok!=down)return;down=!ok;document.body.classList.toggle("down",down);
+  toast(down?"✗ server unreachable: the board is stale until it is back":"✓ reconnected");
+  if(down)document.title="⚠ disconnected · Claude agents"};
 async function load(){
-  const r=await api("/api/sessions");if(!Array.isArray(r))return toast("✗ "+(r.error||"failed to load"));all=r;
+  const n=++seq;let r;
+  try{r=await api("/api/sessions")}catch{if(n>applied)conn(false);return}
+  if(n<applied)return;applied=n;conn(true);
+  if(!Array.isArray(r))return toast("✗ "+(r.error||"failed to load"));all=r;
   // pinned default first and preselected; a default no longer in history is ignored (dispatch would reject it)
   const c=$("#cwd"),v=c.value,def=localStorage.cwd,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))].sort((a,b)=>(b==def)-(a==def));
   c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");c.value=v||def||"";if(c.selectedIndex<0)c.selectedIndex=0;
@@ -325,7 +334,7 @@ document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.k
   else if(e.key=="l"&&cur){e.preventDefault();$("#tagin")?.focus()}};
 // hidden tab: poll every 30 s instead of 3 s (each poll runs `claude agents`), still enough for the
 // needs-input notification; no transcript refresh until shown, then refresh at once
-let last=0;const tick=()=>{last=Date.now();return load().then(()=>!document.hidden&&cur&&key(cur)!="history"&&peek(cur))};
+let last=0;const tick=()=>{last=Date.now();return load().then(()=>!down&&!document.hidden&&cur&&key(cur)!="history"&&peek(cur)).catch(()=>{})};
 setInterval(()=>(!document.hidden||Date.now()-last>=30000)&&tick(),3000);
 document.onvisibilitychange=()=>document.hidden||tick();tick();
 </script></body></html>
