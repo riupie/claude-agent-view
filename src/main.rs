@@ -80,8 +80,24 @@ fn trunc(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// Message content as typed parts: {"k": "text"|"tool"|"result", "t": ...}, blank parts dropped.
-/// Kept separate so the UI renders Markdown only for prose, never for tool input/output.
+/// Tool calls and results are sent whole (the UI folds them to one line, expandable), up to this many chars.
+const CAP: usize = 20_000;
+
+fn cap(s: &str) -> String {
+    if s.chars().count() > CAP { format!("{}\n… (cut at {CAP} chars)", trunc(s, CAP)) } else { s.to_owned() }
+}
+
+/// Tool input as `key: value` lines with strings raw, so an Edit's old/new text or a Bash command reads as written.
+fn fields(input: &Value) -> String {
+    match input {
+        Value::Object(m) => m.iter().map(|(k, v)| format!("{k}: {}", v.as_str().map_or_else(|| v.to_string(), str::to_owned))).collect::<Vec<_>>().join("\n"),
+        Value::Null => String::new(),
+        v => v.to_string(),
+    }
+}
+
+/// Message content as typed parts: {"k": "text"|"tool"|"result", "t": ...}, blank parts dropped; a tool part
+/// carries the tool name in "t" and its input in "x". Kept separate so the UI renders Markdown only for prose.
 fn parts_of(content: &Value) -> Vec<Value> {
     let part = |k: &str, t: String| (!t.trim().is_empty()).then(|| json!({"k": k, "t": t}));
     match content {
@@ -90,10 +106,10 @@ fn parts_of(content: &Value) -> Vec<Value> {
             .iter()
             .filter_map(|b| match b["type"].as_str()? {
                 "text" => part("text", b["text"].as_str()?.to_owned()),
-                "tool_use" => part("tool", format!("{} {}", b["name"].as_str().unwrap_or(""), trunc(&b["input"].to_string(), 300))),
+                "tool_use" => Some(json!({"k": "tool", "t": b["name"].as_str().unwrap_or("?"), "x": cap(&fields(&b["input"]))})),
                 "tool_result" => {
                     let flat: Vec<String> = parts_of(&b["content"]).iter().filter_map(|p| p["t"].as_str().map(str::to_owned)).collect();
-                    part("result", trunc(&flat.join("\n"), 500))
+                    part("result", cap(&flat.join("\n")))
                 }
                 _ => None,
             })
@@ -756,8 +772,15 @@ mod tests {
                        {"type":"tool_result","content":[{"type":"text","text":"out"}]}]);
         assert_eq!(
             Value::from(parts_of(&c)),
-            json!([{"k":"text","t":"hi"},{"k":"tool","t":"Bash {\"c\":1}"},{"k":"result","t":"out"}])
+            json!([{"k":"text","t":"hi"},{"k":"tool","t":"Bash","x":"c: 1"},{"k":"result","t":"out"}])
         );
+        // strings stay raw (multi-line edits readable); long output is cut at CAP and says so
+        let e = json!([{"type":"tool_use","name":"Edit","input":{"file_path":"/a","old_string":"x\ny"}},
+                       {"type":"tool_result","content":"z".repeat(CAP + 5)}]);
+        let p = parts_of(&e);
+        assert_eq!(p[0]["x"], "file_path: /a\nold_string: x\ny");
+        let r = p[1]["t"].as_str().unwrap();
+        assert!(r.starts_with(&"z".repeat(CAP)) && r.ends_with(&format!("(cut at {CAP} chars)")) && !r.contains(&"z".repeat(CAP + 1)));
         assert_eq!(Value::from(parts_of(&json!("plain"))), json!([{"k":"text","t":"plain"}]));
         assert!(parts_of(&json!("  \n")).is_empty() && parts_of(&json!([{"type":"text","text":""}])).is_empty());
     }

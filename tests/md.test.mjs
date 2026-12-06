@@ -1,10 +1,10 @@
-// Tests the transcript Markdown renderer embedded in src/index.html (no deps): node tests/md.test.mjs
+// Tests the transcript renderer embedded in src/index.html (Markdown + folded tool parts, no deps): node tests/md.test.mjs
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
-const src = html.slice(html.indexOf("const esc="), html.indexOf("const part="));
-const { md } = new Function(`${src}; return { md };`)();
+const src = html.slice(html.indexOf("const esc="), html.indexOf("const home="));
+const { md, part } = new Function(`${src}; return { md, part };`)();
 
 const cases = [
   ["**bold** and *it* and ~~x~~", "<p><b>bold</b> and <i>it</i> and <s>x</s></p>"],
@@ -47,4 +47,15 @@ assert.equal(md("```\nno close"), "<pre><code>no close</code></pre>");
 const t = Date.now(); md(("**a** `b` *c* [d](https://e.io) | x |\n").repeat(5000) + "*".repeat(20000));
 assert.ok(Date.now() - t < 2000, "renderer too slow on large input");
 
-console.log(`md: ${cases.length + evil.length + 3} checks passed`);
+// Tool calls/results: short ones inline, long or multi-line ones fold to an escaped one-line summary.
+assert.equal(part({ k: "tool", t: "Bash", x: "command: ls" }), '<div class="tool">⏺ <b>Bash</b> command: ls</div>');
+assert.equal(part({ k: "result", t: "ok" }), '<div class="res">⎿ ok</div>');
+assert.equal(
+  part({ k: "tool", t: "Edit", x: "file_path: /a\nold_string: <x>" }),
+  '<details class="tool"><summary>⏺ <b>Edit</b> file_path: /a ⏎ old_string: &lt;x&gt; <i>(2 lines)</i></summary>' +
+    '<div class="x">file_path: /a\nold_string: &lt;x&gt;</div></details>',
+);
+assert.match(part({ k: "result", t: "y".repeat(200) }), /^<details class="res">/);
+assert.ok(!/<img/.test(part({ k: "tool", t: "<img src=x>", x: "<img src=x>\n" })), "tool part leaked markup");
+
+console.log(`md: ${cases.length + evil.length + 8} checks passed`);

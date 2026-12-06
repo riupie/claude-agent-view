@@ -54,7 +54,9 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 .md blockquote{border-left:2px solid var(--line);padding-left:8px;color:var(--dim)}
 .md a{color:var(--run)}.md hr{border:0;border-top:1px solid var(--line)}
 .tool,.res{white-space:pre-wrap;font-size:12px;margin:3px 0}
-.tool{color:var(--run)}.res{color:var(--dim);max-height:9em;overflow:auto;padding-left:14px}
+.tool{color:var(--run)}.res{color:var(--dim);padding-left:14px}.tool i,.res i{color:var(--dim);font-style:normal}
+.tool summary,.res summary{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.x{max-height:30em;overflow:auto;margin:3px 0 6px;padding:6px 8px;color:var(--fg);background:var(--pre);border:1px solid var(--line);border-radius:4px}
 #replybox{display:flex;gap:6px;padding:8px 14px;border-top:1px solid var(--line)}#reply{flex:1;resize:none}
 #toast{position:fixed;bottom:calc(var(--foot,0px) + 12px);left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
 #slash{position:fixed;z-index:10;max-height:16em;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;box-shadow:0 -4px 16px var(--sh)}
@@ -133,8 +135,11 @@ function blocks(s){   // s is already escaped
   }
   return out.join("");
 }
-const part=p=>p.k=="text"?`<div class="md">${md(p.t)}</div>`
-  :`<div class="${p.k=="tool"?"tool":"res"}">${p.k=="tool"?"⏺":"⎿"} ${esc(p.t)}</div>`;
+// tool calls and results fold to one line; click (or Enter on it) shows the full text, kept open across polls
+const fold=(cls,head,t)=>{const n=t.split("\n").length;
+  return n>1||t.length>160?`<details class="${cls}"><summary>${head}${esc(t.replace(/\s*\n\s*/g," ⏎ ").slice(0,300))}${n>1?` <i>(${n} lines)</i>`:""}</summary><div class="x">${esc(t)}</div></details>`
+    :`<div class="${cls}">${head}${esc(t)}</div>`};
+const part=p=>p.k=="text"?`<div class="md">${md(p.t)}</div>`:p.k=="tool"?fold("tool",`⏺ <b>${esc(p.t)}</b> `,p.x||""):fold("res","⎿ ",p.t);
 const home=p=>String(p||"").replace(/^\/home\/[^/]+/,"~");
 // badge "opus 5.5 · high" (claude-opus-5-5 → opus 5.5; unknown shapes pass through)
 const mdl=s=>{const m=(s.model||"").replace(/^claude-/,"").replace(/-(\d+)-(\d+)(-\d{8})?$/," $1.$2");
