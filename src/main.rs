@@ -1,6 +1,7 @@
 //! Kanban web UI for Claude Code sessions.
 //!
 //! Usage: claude-sessions-ui [port]   (default 8765, loopback only)
+//! Every /api/ call needs the per-launch token printed at startup (sent as X-CSUI).
 //! Live state: `claude agents --json --all`; history: ~/.claude/projects/*/*.jsonl.
 //! Actions shell out to the claude CLI (--bg, stop, rm). Trash = move transcript to
 //! ~/.claude/session-trash/<project>/ (restore by moving back).
@@ -19,10 +20,13 @@ use tiny_http::{Header, Method, Request, Response, Server};
 static PAGE: &str = include_str!("index.html");
 /// Model aliases accepted from the UI ("" = CLI default); keep in sync with the <select> in index.html.
 const MODELS: [&str; 5] = ["", "fable", "opus", "sonnet", "haiku"];
+/// Effort (thinking) levels accepted from the UI ("" = CLI default); keep in sync with index.html.
+const EFFORTS: [&str; 6] = ["", "low", "medium", "high", "xhigh", "max"];
 
 struct App {
     home: PathBuf,
     port: u16,
+    token: String,
     cache: Mutex<HashMap<PathBuf, (SystemTime, Value)>>,
     agents: Mutex<(Option<Instant>, Vec<Value>)>,
 }
@@ -36,6 +40,18 @@ fn is_uuid(s: &str) -> bool {
 
 fn is_short(s: &str) -> bool {
     s.len() == 8 && s.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+}
+
+/// 128-bit random hex token, regenerated every launch.
+fn new_token() -> String {
+    let mut b = [0u8; 16];
+    fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("cannot read /dev/urandom");
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Constant-time compare, so the token can't be guessed byte by byte via timing.
+fn ct_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn trunc(s: &str, n: usize) -> String {
@@ -92,7 +108,7 @@ impl App {
             }
         }
         let (mut title, mut first, mut cwd, mut msgs, mut tokens) = (String::new(), String::new(), String::new(), 0u64, 0u64);
-        let mut model = String::new();
+        let (mut model, mut effort) = (String::new(), String::new());
         for r in records(path) {
             if r["type"] == "ai-title" {
                 title = r["aiTitle"].as_str().unwrap_or("").to_owned();
@@ -107,6 +123,9 @@ impl App {
             // latest real model wins (a session can switch models mid-way; "<synthetic>" marks CLI-generated replies)
             if let Some(md) = m["model"].as_str().filter(|md| !md.is_empty() && !md.starts_with('<')) {
                 model = md.to_owned();
+            }
+            if let Some(e) = r["effort"].as_str().filter(|e| !e.is_empty()) {
+                effort = e.to_owned();
             }
             if r["type"] == "user" && r["origin"]["kind"].as_str().unwrap_or("human") == "human" {
                 if let Some(c) = m["content"].as_str() {
@@ -126,7 +145,7 @@ impl App {
         let s = json!({
             "sessionId": path.file_stem().and_then(|s| s.to_str()).unwrap_or(""),
             "project": path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or(""),
-            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "tokens": tokens, "model": model,
+            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "tokens": tokens, "model": model, "effort": effort,
             "mtime": secs(mtime), "size": meta.len(),
         });
         self.cache.lock().unwrap().insert(path.to_owned(), (mtime, s.clone()));
@@ -161,7 +180,8 @@ impl App {
         for dir in self.project_dirs() {
             for e in fs::read_dir(dir).into_iter().flatten().flatten() {
                 let p = e.path();
-                if p.extension().is_some_and(|x| x == "jsonl") {
+                let uuid_stem = p.file_stem().and_then(|s| s.to_str()).is_some_and(is_uuid);
+                if uuid_stem && p.extension().is_some_and(|x| x == "jsonl") {
                     if let Value::Object(m) = self.summarize(&p) {
                         rows.insert(p.file_stem().unwrap().to_string_lossy().into_owned(), m);
                     }
@@ -183,7 +203,7 @@ impl App {
             if let Some(c) = a["cwd"].as_str().filter(|c| !c.is_empty()) {
                 r.insert("cwd".into(), json!(c));
             }
-            if let Some(id) = a["id"].as_str().filter(|s| !s.is_empty()) {
+            if let Some(id) = a["id"].as_str().filter(|s| is_short(s)) {
                 r.insert("detail".into(), json!(self.job_detail(id)));
             }
         }
@@ -247,14 +267,20 @@ impl App {
         let s = |k: &str| body[k].as_str().unwrap_or("").trim().to_owned();
         let (sid, short, prompt) = (s("sessionId"), s("id"), s("prompt"));
         let bad = |m: &str| (400, json!({"error": m}));
-        let model = s("model");
+        let (model, effort) = (s("model"), s("effort"));
         if !MODELS.contains(&model.as_str()) {
             return bad("unknown model");
         }
-        // "--bg [--model <alias>]"; empty model = CLI default
+        if !EFFORTS.contains(&effort.as_str()) {
+            return bad("unknown effort level");
+        }
+        // "--bg [--model <alias>] [--effort <level>]"; empty = CLI default
         let mut bg: Vec<String> = vec!["--bg".into()];
         if !model.is_empty() {
             bg.extend(["--model".into(), model]);
+        }
+        if !effort.is_empty() {
+            bg.extend(["--effort".into(), effort]);
         }
         let (ok, out) = match act {
             "new" => {
@@ -269,12 +295,15 @@ impl App {
                 if prompt.is_empty() || !is_uuid(&sid) {
                     return bad("prompt and sessionId required");
                 }
-                let cwd = self
+                let Some(cwd) = self
                     .session_path(&sid)
                     .and_then(|p| self.summarize(&p)["cwd"].as_str().map(str::to_owned))
-                    .filter(|c| self.known_cwds().contains(c));
+                    .filter(|c| self.known_cwds().contains(c))
+                else {
+                    return bad("session not found or its cwd is unknown");
+                };
                 bg.extend(["--resume".into(), sid, "--".into(), prompt]);
-                self.cli(bg, cwd)
+                self.cli(bg, Some(cwd))
             }
             "stop" | "rm" => {
                 if !is_short(&short) {
@@ -295,11 +324,14 @@ impl App {
         let hdr = |name: &'static str| {
             req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str().to_owned()).unwrap_or_default()
         };
-        // blocks DNS-rebinding (Host); POSTs also need a custom header, which forces a CORS preflight we never allow
+        // Host check blocks DNS rebinding; the X-CSUI token blocks other local users/processes and,
+        // being a custom header, forces a CORS preflight we never allow
         let (host, csui, method) = (hdr("Host"), hdr("X-CSUI"), req.method().clone());
         let p = self.port;
         let (code, body, ctype) = if ![format!("127.0.0.1:{p}"), format!("localhost:{p}"), format!("[::1]:{p}")].contains(&host) {
             (403, json!({"error": "bad host"}).to_string(), "application/json")
+        } else if req.url().starts_with("/api/") && !ct_eq(&csui, &self.token) {
+            (403, json!({"error": "bad token: open the URL printed by claude-sessions-ui"}).to_string(), "application/json")
         } else {
             let url = req.url().to_owned();
             let (path, query) = url.split_once('?').unwrap_or((&url, ""));
@@ -324,32 +356,40 @@ impl App {
                     (200, Value::from(msgs).to_string(), "application/json")
                 }
                 (Method::Post, p) if p.starts_with("/api/") => {
-                    if csui != "1" {
-                        (403, json!({"error": "missing header"}).to_string(), "application/json")
-                    } else {
-                        let mut raw = String::new();
-                        let _ = req.as_reader().take(1 << 20).read_to_string(&mut raw);
-                        match serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw }) {
-                            Ok(b) => {
-                                let (c, v) = self.post(p.trim_start_matches("/api/"), &b);
-                                (c, v.to_string(), "application/json")
-                            }
-                            Err(_) => (400, json!({"error": "bad json"}).to_string(), "application/json"),
+                    let mut raw = String::new();
+                    let _ = req.as_reader().take(1 << 20).read_to_string(&mut raw);
+                    match serde_json::from_str::<Value>(if raw.is_empty() { "{}" } else { &raw }) {
+                        Ok(b) => {
+                            let (c, v) = self.post(p.trim_start_matches("/api/"), &b);
+                            (c, v.to_string(), "application/json")
                         }
+                        Err(_) => (400, json!({"error": "bad json"}).to_string(), "application/json"),
                     }
                 }
                 _ => (404, json!({"error": "not found"}).to_string(), "application/json"),
             }
         };
-        let h = Header::from_bytes("Content-Type", ctype).unwrap();
-        let _ = req.respond(Response::from_string(body).with_status_code(code).with_header(h));
+        let mut resp = Response::from_string(body).with_status_code(code);
+        for (k, v) in [
+            ("Content-Type", ctype),
+            // no framing (clickjacking); scripts may only talk to this server
+            ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+            ("X-Frame-Options", "DENY"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Cache-Control", "no-store"),
+            ("Referrer-Policy", "no-referrer"),
+        ] {
+            resp.add_header(Header::from_bytes(k, v).unwrap());
+        }
+        let _ = req.respond(resp);
     }
 }
 
 fn main() {
     let port: u16 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(8765);
     let home = PathBuf::from(std::env::var("HOME").expect("HOME not set")).join(".claude");
-    let app = Arc::new(App { home, port, cache: Mutex::default(), agents: Mutex::new((None, Vec::new())) });
+    let token = new_token();
+    let app = Arc::new(App { home, port, token: token.clone(), cache: Mutex::default(), agents: Mutex::new((None, Vec::new())) });
 
     let v4 = Server::http(("127.0.0.1", port)).unwrap_or_else(|e| {
         eprintln!("cannot bind 127.0.0.1:{port}: {e}");
@@ -361,7 +401,7 @@ fn main() {
         Ok(s) => servers.push(s),
         Err(e) => eprintln!("IPv6 loopback unavailable ({e}); use http://127.0.0.1:{port}"),
     }
-    println!("Claude agents UI → http://localhost:{port}");
+    println!("Claude agents UI → http://localhost:{port}/#{token}");
     let handles: Vec<_> = servers
         .into_iter()
         .map(|srv| {
@@ -389,6 +429,13 @@ mod tests {
         assert!(!is_uuid("../../../../etc/passwd-aaaaaaaaaaaaaaaaaaaaaaa"));
         assert!(!is_uuid("B529ECFB-E29F-44BE-A328-5615E157EDFB"));
         assert!(is_short("29659157") && !is_short("../x") && !is_short("2965915"));
+    }
+
+    #[test]
+    fn token() {
+        let (a, b) = (new_token(), new_token());
+        assert!(a.len() == 32 && a.chars().all(|c| c.is_ascii_hexdigit()) && a != b);
+        assert!(ct_eq(&a, &a.clone()) && !ct_eq(&a, &b) && !ct_eq(&a, "") && !ct_eq("", &a));
     }
 
     #[test]

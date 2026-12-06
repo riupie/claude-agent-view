@@ -66,4 +66,4 @@ case ":$PATH:" in
   *) echo "note: $INSTALL_DIR is not on PATH; add: export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
 esac
 command -v claude >/dev/null 2>&1 || echo "note: the 'claude' CLI was not found on PATH; it is required at runtime"
-echo "Run: $BIN   then open http://localhost:8765"
+echo "Run: $BIN   then open the URL it prints"
