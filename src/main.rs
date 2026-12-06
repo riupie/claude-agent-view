@@ -350,6 +350,11 @@ impl App {
             fs::rename(&side, dest.join(format!("{sid}.{stamp}"))).map_err(io)?;
         }
         self.cache.lock().unwrap().remove(&p);
+        if self.read_tags().is_ok_and(|t| t.contains_key(sid)) {
+            if let Err(e) = self.set_tags(sid, &[]) {
+                eprintln!("tags: {e}"); // the transcript is already moved; a stale tag entry is harmless
+            }
+        }
         Ok(format!("moved to {}", dest.display()))
     }
 
@@ -710,6 +715,15 @@ mod tests {
         fs::write(app.tags_path(), "{broken").unwrap();
         assert_eq!(app.post("tags", &json!({"sessionId": sid, "tags": ["a"]})).0, 500);
         assert_eq!(fs::read_to_string(app.tags_path()).unwrap(), "{broken"); // never overwritten
+        // trash drops the session's tags with it
+        fs::remove_file(app.tags_path()).unwrap();
+        let proj = home.join("projects").join("-tmp-x");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join(format!("{sid}.jsonl")), "").unwrap();
+        app.set_tags(sid, &["a".into()]).unwrap();
+        *app.agents.lock().unwrap() = (Some(Instant::now()), Vec::new()); // no CLI call in the busy check
+        assert!(app.trash(sid).is_ok());
+        assert!(app.read_tags().unwrap().is_empty());
         fs::remove_dir_all(home).unwrap();
     }
 
