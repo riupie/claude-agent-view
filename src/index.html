@@ -1,0 +1,130 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Claude agents</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#1a1a18;--fg:#e8e6df;--dim:#8a877d;--line:#33322e;--sel:#2a2925;--accent:#d97757;
+ --ok:#7fb069;--warn:#e5b350;--err:#e06c5a;--run:#6aa7d8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-monospace,"JetBrains Mono",Menlo,monospace;
+ display:flex;flex-direction:column;height:100vh}
+header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
+header b{color:var(--accent)}
+input,select,button,textarea{font:inherit;color:var(--fg);background:var(--sel);border:1px solid var(--line);border-radius:4px;padding:5px 8px}
+button{cursor:pointer}button:hover{border-color:var(--dim)}button:disabled{opacity:.4;cursor:default}
+button.pri{background:var(--accent);color:#1a1a18;border-color:var(--accent)}
+#new{flex:1}
+#left{flex:1;min-height:0;display:flex;gap:10px;padding:10px;overflow-x:auto}
+.col{flex:1 0 220px;display:flex;flex-direction:column;min-height:0;background:#ffffff05;border:1px solid var(--line);border-radius:6px}
+.grp{padding:8px 10px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--line);display:flex;gap:6px}
+.cards{overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:6px}
+.row{display:grid;grid-template-columns:16px 1fr;gap:3px 6px;padding:8px;cursor:pointer;background:var(--bg);border:1px solid var(--line);border-radius:5px}
+.row:hover{border-color:var(--dim)}.row.sel{border-color:var(--accent);background:var(--sel)}
+.g{grid-row:span 3}.n{font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.d{color:var(--dim);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;font-size:12px}.t{color:var(--dim);font-size:11px}
+.cnt{margin-left:auto}
+.s-working,.s-busy{color:var(--run)}.s-blocked{color:var(--warn)}.s-done{color:var(--ok)}.s-failed{color:var(--err)}.s-idle,.s-history{color:var(--dim)}
+.s-working .gl,.s-busy .gl{animation:p 1.2s infinite}@keyframes p{50%{opacity:.3}}
+#right{position:fixed;top:45px;right:0;bottom:0;width:min(720px,55vw);background:var(--bg);border-left:1px solid var(--line);
+ box-shadow:-8px 0 24px #0008;display:flex;flex-direction:column;min-height:0;transform:translateX(105%);transition:transform .15s}
+#right.open{transform:none}#close{float:right}
+#peekhead{padding:10px 14px;border-bottom:1px solid var(--line)}
+#peekhead h2{margin:0 0 2px;font-size:14px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#log{flex:1;overflow:auto;padding:6px 14px}
+.msg{white-space:pre-wrap;word-break:break-word;padding:6px 0;border-bottom:1px dashed var(--line)}
+.msg.user::before{content:"> ";color:var(--accent)}.msg.user{color:#fff}
+.msg.assistant{color:var(--fg)}
+#replybox{display:flex;gap:6px;padding:8px 14px;border-top:1px solid var(--line)}#reply{flex:1;resize:none}
+#toast{position:fixed;bottom:12px;left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
+.empty{color:var(--dim);padding:20px 14px}kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
+</style></head><body>
+<header><b>✻ agents</b>
+ <input id="new" placeholder="New background agent — describe the task, Enter to dispatch" aria-label="New agent prompt">
+ <select id="cwd" aria-label="Working directory"></select>
+ <input id="q" type="search" placeholder="/ filter" aria-label="Filter" style="width:140px">
+</header>
+<div id="left" aria-label="Sessions board"></div>
+<div id="right" aria-label="Session details"></div>
+<div id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s);let all=[],cur=null,vis=[];
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const home=p=>String(p||"").replace(/^\/home\/[^/]+/,"~");
+const ago=t=>{const s=Date.now()/1e3-t;return s<60?"now":s<3600?Math.round(s/60)+"m":s<86400?Math.round(s/3600)+"h":Math.round(s/86400)+"d"};
+const post=(a,b)=>fetch("/api/"+a,{method:"POST",headers:{"X-CSUI":"1","Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
+const toast=m=>{const t=$("#toast");t.textContent=m;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",6000)};
+const GROUPS=[["blocked","Needs input","◐"],["working","Working","●"],["failed","Failed","✗"],["done","Completed","✓"],["idle","Interactive","○"],["history","History","·"]];
+const key=s=>!s.live?"history":s.state||(s.status=="busy"?"working":"idle");
+async function load(){
+  all=await (await fetch("/api/sessions")).json();
+  const c=$("#cwd"),v=c.value,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))];
+  c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");if(v)c.value=v;
+  if(cur&&$("#peekhead")){cur=all.find(s=>s.sessionId==cur.sessionId)||cur;head()}
+  render();
+}
+function render(){
+  const q=$("#q").value.toLowerCase();vis=[];let h="";
+  for(const [k,label,gl] of GROUPS){
+    const rows=all.filter(s=>key(s)==k&&(!q||[s.name,s.title,s.first,s.detail,s.sessionId,s.cwd].join(" ").toLowerCase().includes(q)));
+    h+=`<section class="col" aria-label="${label}"><div class="grp s-${k}">${gl} ${label}<span class="cnt">${rows.length}</span></div><div class="cards">`;
+    for(const s of rows){vis.push(s);
+      h+=`<div class="row s-${k} ${cur&&cur.sessionId==s.sessionId?"sel":""}" tabindex="0" data-i="${vis.length-1}">
+       <span class="g gl">${gl}</span><span class="n">${esc(s.name||s.title||s.first||s.sessionId.slice(0,8))}</span>
+       <span class="d">${esc(s.detail||(s.name?s.title:"")||s.first||"")}</span>
+       <span class="t">${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</span></div>`}
+    h+=`</div></section>`}
+  $("#left").innerHTML=h;
+  $("#left .sel")?.scrollIntoView({block:"nearest"});
+}
+function head(){
+  const s=cur,k=key(s),bg=s.kind=="background",busy=s.status=="busy";
+  const cmd=bg?`claude attach ${s.id}`:`cd ${s.cwd||"~"} && claude --resume ${s.sessionId}`;
+  $("#peekhead").innerHTML=`<button id="close" data-a="close" aria-label="Close">✕</button><h2 class="s-${k}">${esc(s.name||s.title||s.first||s.sessionId)}</h2>
+   <div class="t">${esc(k)}${s.kind?" · "+s.kind:""} · ${esc(home(s.cwd))} · ${s.sessionId.slice(0,8)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</div>
+   ${s.detail?`<div style="margin-top:6px">${esc(s.detail)}</div>`:""}
+   <div class="acts"><button data-a="copy" title="${esc(cmd)}">Copy ${bg?"attach":"resume"} cmd</button>
+    ${bg?`<button data-a="stop" ${busy?"":"disabled"}>Stop</button><button data-a="rm">Remove from list</button>`:""}
+    <button data-a="trash" ${busy?"disabled":""}>Trash transcript</button></div>`;
+  $("#peekhead").onclick=e=>{const a=e.target.dataset.a;a&&act(a,cmd)};
+}
+async function peek(s){
+  const first=!cur||cur.sessionId!=s.sessionId||!$("#peekhead");cur=s;render();$("#right").classList.add("open");
+  if(first){$("#right").innerHTML=`<div id="peekhead"></div><div id="log"></div>
+   <div id="replybox"><textarea id="reply" rows="2" placeholder="Reply — resumes this session in the background (Ctrl+Enter)"></textarea><button class="pri" id="send">Send</button></div>`;
+   $("#send").onclick=reply;$("#reply").onkeydown=e=>{if(e.key=="Enter"&&(e.ctrlKey||e.metaKey))reply()}}
+  head();
+  const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
+  const msgs=await (await fetch("/api/session?id="+s.sessionId)).json();
+  log.innerHTML=msgs.map(m=>`<div class="msg ${m.role}">${esc(m.text)}</div>`).join("")||'<div class="empty">No transcript yet.</div>';
+  if(first||atEnd)log.scrollTop=log.scrollHeight;
+}
+async function act(a,cmd){
+  const s=cur;
+  if(a=="close")return closeDrawer();
+  if(a=="copy"){await navigator.clipboard.writeText(cmd);return toast("Copied: "+cmd)}
+  if(a=="trash"&&!confirm(`Move transcript ${s.sessionId} to ~/.claude/session-trash?`))return;
+  if(a=="rm"&&!confirm(`claude rm ${s.id} — remove from list and delete its worktree if safe?`))return;
+  const r=await post(a,{id:s.id,sessionId:s.sessionId});toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));
+  if(a=="trash"&&r.ok)closeDrawer();load();
+}
+function closeDrawer(){cur=null;$("#right").classList.remove("open");$("#right").innerHTML="";render()}
+async function reply(){
+  const p=$("#reply").value.trim();if(!p||!cur)return;$("#send").disabled=true;
+  const r=await post("reply",{sessionId:cur.sessionId,prompt:p});$("#send").disabled=false;
+  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)$("#reply").value="";load();
+}
+$("#new").onkeydown=async e=>{if(e.key!="Enter")return;const p=e.target.value.trim();if(!p)return;
+  e.target.disabled=true;const r=await post("new",{prompt:p,cwd:$("#cwd").value});e.target.disabled=false;
+  toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)e.target.value="";load()};
+$("#left").onclick=e=>{const r=e.target.closest(".row");r&&peek(vis[r.dataset.i])};
+$("#left").onkeydown=e=>{const r=e.target.closest(".row");if(r&&e.key=="Enter")peek(vis[r.dataset.i])};
+$("#q").oninput=render;
+document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.key=="Escape")e.target.blur();return}
+  const i=cur?vis.findIndex(s=>s.sessionId==cur.sessionId):-1;
+  if(e.key=="j"||e.key=="ArrowDown"){e.preventDefault();vis[i+1]&&peek(vis[i+1])}
+  else if(e.key=="k"||e.key=="ArrowUp"){e.preventDefault();vis[i-1]&&peek(vis[Math.max(0,i-1)])}
+  else if(e.key=="Escape"&&cur)closeDrawer();
+  else if(e.key=="/"){e.preventDefault();$("#q").focus()}
+  else if(e.key=="n"){e.preventDefault();$("#new").focus()}
+  else if(e.key=="r"&&cur){e.preventDefault();$("#reply")?.focus()}};
+setInterval(()=>{load().then(()=>cur&&key(cur)!="history"&&peek(cur))},3000);load();
+</script></body></html>
