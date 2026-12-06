@@ -306,6 +306,7 @@ function pinIcon(){const on=!!$("#cwd").value&&$("#cwd").value==localStorage.cwd
 $("#pin").onclick=()=>{const v=$("#cwd").value;if(!v)return;if(localStorage.cwd==v)localStorage.removeItem("cwd");else localStorage.cwd=v;pinIcon();
   toast(localStorage.cwd?"★ default cwd: "+home(v):"☆ default cwd cleared")};
 document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.key=="Escape")e.target.blur();return}
+  if(e.ctrlKey||e.metaKey||e.altKey)return; // leave browser shortcuts (Ctrl+R, Ctrl+L, Ctrl+T…) alone
   const i=cur?vis.findIndex(s=>s.sessionId==cur.sessionId):-1;
   if(e.key=="j"||e.key=="ArrowDown"){e.preventDefault();vis[i+1]&&peek(vis[i+1])}
   else if(e.key=="k"||e.key=="ArrowUp"){e.preventDefault();vis[i-1]&&peek(vis[Math.max(0,i-1)])}
