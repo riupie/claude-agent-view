@@ -22,18 +22,28 @@ its latest one-line status, project, age and token use. Click a card to open a d
 
 Requires the `claude` CLI on `PATH` (tested with Claude Code 2.1.337).
 
-**Prebuilt binary** — from [Releases](https://github.com/riupie/claude-agent-view/releases):
-`linux-amd64` and `linux-arm64` (static musl), `darwin-arm64` (Apple Silicon).
+**Install script** (Linux amd64/arm64, macOS Apple Silicon): detects your platform, verifies the sha256
+and installs the latest release to `~/.local/bin`. No sudo.
 
 ```bash
-V=v0.1.0 P=linux-amd64   # or linux-arm64, darwin-arm64
-curl -fsSLO https://github.com/riupie/claude-agent-view/releases/download/$V/claude-sessions-ui-$V-$P.tar.gz
-curl -fsSL  https://github.com/riupie/claude-agent-view/releases/download/$V/claude-sessions-ui-$V-$P.tar.gz.sha256 | shasum -a 256 -c
-tar xzf claude-sessions-ui-$V-$P.tar.gz
-install -m 755 claude-sessions-ui-$V-$P/claude-sessions-ui ~/.local/bin/
+curl -fsSL https://raw.githubusercontent.com/riupie/claude-agent-view/main/install.sh | sh
 ```
 
-The macOS binary is not signed or notarized; if downloaded with a browser, clear quarantine with
+Or download it, read it, then run it:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/riupie/claude-agent-view/main/install.sh && sh install.sh
+```
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VERSION` | latest release | Pin a version, e.g. `VERSION=v0.1.0 sh install.sh` |
+| `INSTALL_DIR` | `~/.local/bin` | Install location (must be writable) |
+| `REPO_URL` | this repo | Install from a fork or mirror |
+
+Re-run to upgrade. Archives and `.sha256` files for each platform are also on the
+[Releases](https://github.com/riupie/claude-agent-view/releases) page. The macOS binary is not signed or
+notarized; the script clears the quarantine flag, but for a manual download run
 `xattr -d com.apple.quarantine ~/.local/bin/claude-sessions-ui`.
 
 **With a Rust toolchain:**
