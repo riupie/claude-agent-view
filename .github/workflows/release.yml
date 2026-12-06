@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --locked
-      - run: node tests/md.test.mjs   # transcript Markdown renderer (node is preinstalled on runners)
+      - run: node tests/md.test.mjs && node tests/slash.test.mjs   # UI renderer and "/" menu (node is preinstalled on runners)
 
   build:
     if: startsWith(github.ref, 'refs/tags/v')

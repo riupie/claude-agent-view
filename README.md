@@ -123,7 +123,9 @@ The token changes on every launch; anyone who can read the process's stdout (or 
 ## Development
 
 ```bash
-cargo test      # validators and transcript parsing
+cargo test                  # validators and transcript parsing
+node tests/md.test.mjs      # transcript Markdown renderer
+node tests/slash.test.mjs   # "/" menu filter
 ```
 
 Source: `src/main.rs` (server), `src/index.html` (UI, embedded via `include_str!`).
