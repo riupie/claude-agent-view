@@ -7,6 +7,7 @@
 //! Live state: `claude agents --json --all`; history: ~/.claude/projects/*/*.jsonl.
 //! Actions shell out to the claude CLI (--bg, stop, rm). Trash = move transcript to
 //! ~/.claude/session-trash/<project>/ (restore by moving back).
+//! Tags: ~/.claude/sessions-ui-tags.json, {sessionId: [tag, ...]}; transcripts are never written.
 
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -26,6 +27,7 @@ static PAGE: &str = include_str!("index.html");
 const MODELS: [&str; 5] = ["", "fable", "opus", "sonnet", "haiku"];
 /// Effort (thinking) levels accepted from the UI ("" = CLI default); keep in sync with index.html.
 const EFFORTS: [&str; 6] = ["", "low", "medium", "high", "xhigh", "max"];
+const MAX_TAGS: usize = 8;
 
 struct App {
     home: PathBuf,
@@ -33,6 +35,7 @@ struct App {
     token: String,
     cache: Mutex<HashMap<PathBuf, (SystemTime, Value)>>,
     agents: Mutex<(Option<Instant>, Vec<Value>)>,
+    tags_lock: Mutex<()>,
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -56,6 +59,21 @@ fn new_token() -> String {
 /// Constant-time compare, so the token can't be guessed byte by byte via timing.
 fn ct_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Trimmed, lowercased, deduped tags; None if any is empty, over 32 chars, has whitespace/control chars, or > MAX_TAGS.
+fn norm_tags(v: &Value) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for t in v.as_array()? {
+        let t = t.as_str()?.trim().to_lowercase();
+        if t.is_empty() || t.chars().count() > 32 || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return None;
+        }
+        if !out.contains(&t) {
+            out.push(t);
+        }
+    }
+    (out.len() <= MAX_TAGS).then_some(out)
 }
 
 fn trunc(s: &str, n: usize) -> String {
@@ -175,6 +193,36 @@ impl App {
         s
     }
 
+    fn tags_path(&self) -> PathBuf {
+        self.home.join("sessions-ui-tags.json")
+    }
+
+    /// Missing file = no tags. Unreadable or corrupt = Err, so set_tags never replaces a file it couldn't parse.
+    fn read_tags(&self) -> Result<Map<String, Value>, String> {
+        let p = self.tags_path();
+        match fs::read(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+            Err(e) => Err(format!("{}: {e}", p.display())),
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("{} is not a JSON object ({e}); fix or move it", p.display())),
+        }
+    }
+
+    /// Replace one session's tags ([] removes the entry); temp file + rename so a crash never leaves half a file.
+    fn set_tags(&self, sid: &str, tags: &[String]) -> Result<(), String> {
+        let _g = self.tags_lock.lock().unwrap();
+        let mut all = self.read_tags()?;
+        if tags.is_empty() {
+            all.remove(sid);
+        } else {
+            all.insert(sid.to_owned(), json!(tags));
+        }
+        let (p, tmp) = (self.tags_path(), self.home.join("sessions-ui-tags.json.tmp"));
+        private_file(&tmp)
+            .and_then(|mut f| f.write_all(Value::Object(all).to_string().as_bytes()).and_then(|_| f.sync_all()))
+            .and_then(|_| fs::rename(&tmp, &p))
+            .map_err(|e| e.to_string())
+    }
+
     fn live_agents(&self) -> Vec<Value> {
         // lock held across the ~1s CLI call on purpose: concurrent pollers share one result
         let mut g = self.agents.lock().unwrap();
@@ -228,6 +276,15 @@ impl App {
             }
             if let Some(id) = a["id"].as_str().filter(|s| is_short(s)) {
                 r.insert("detail".into(), json!(self.job_detail(id)));
+            }
+        }
+        let tags = self.read_tags().unwrap_or_else(|e| {
+            eprintln!("tags: {e}");
+            Map::new()
+        });
+        for (sid, r) in rows.iter_mut() {
+            if let Some(t) = tags.get(sid) {
+                r.insert("tags".into(), t.clone());
             }
         }
         let mut v: Vec<Value> = rows.into_values().map(Value::Object).collect();
@@ -369,6 +426,15 @@ impl App {
                     return bad("background id required");
                 }
                 self.cli(vec![act.into(), short], None)
+            }
+            "tags" => {
+                let Some(tags) = norm_tags(&body["tags"]).filter(|_| is_uuid(&sid)) else {
+                    return bad("sessionId and up to 8 tags (1-32 chars, no spaces) required");
+                };
+                return match self.set_tags(&sid, &tags) {
+                    Ok(()) => (200, json!({"ok": true, "tags": tags})),
+                    Err(e) => (500, json!({"error": e})),
+                };
             }
             "skills" => return (200, Value::from(self.skills(&s("cwd")))),
             "trash" => match self.trash(&sid) {
@@ -550,7 +616,7 @@ fn main() {
     let token = std::env::var("CSUI_TOKEN").ok().filter(|t| t.len() == 32 && t.chars().all(|c| c.is_ascii_hexdigit()));
     std::env::remove_var("CSUI_TOKEN");
     let token = token.unwrap_or_else(new_token);
-    let app = Arc::new(App { home, port, token: token.clone(), cache: Mutex::default(), agents: Mutex::new((None, Vec::new())) });
+    let app = Arc::new(App { home, port, token: token.clone(), cache: Mutex::default(), agents: Mutex::new((None, Vec::new())), tags_lock: Mutex::default() });
 
     let v4 = Server::http(("127.0.0.1", port)).unwrap_or_else(|e| {
         eprintln!("cannot bind 127.0.0.1:{port}: {e}");
@@ -614,6 +680,35 @@ mod tests {
                    {"name":"artifact-design","description":"Design rules"}])
         );
         assert!(skills_of(&[json!({"attachment":{"type":"skill_listing","content":42}})]).is_empty());
+    }
+
+    #[test]
+    fn tag_rules() {
+        assert_eq!(norm_tags(&json!([" Infra ", "infra", "wip"])), Some(vec!["infra".into(), "wip".into()]));
+        assert_eq!(norm_tags(&json!([])), Some(vec![]));
+        for bad in [json!(["a b"]), json!([""]), json!(["x".repeat(33)]), json!([1]), json!("infra"), json!(["a\u{7}"])] {
+            assert_eq!(norm_tags(&bad), None, "{bad}");
+        }
+        assert!(norm_tags(&json!(["a", "b", "c", "d", "e", "f", "g", "h"])).is_some());
+        assert!(norm_tags(&json!(["a", "b", "c", "d", "e", "f", "g", "h", "i"])).is_none());
+    }
+
+    #[test]
+    fn tags_api() {
+        let home = std::env::temp_dir().join(format!("csui-test-{}", new_token()));
+        fs::create_dir_all(&home).unwrap();
+        let app = App { home: home.clone(), port: 0, token: new_token(), cache: Mutex::default(), agents: Mutex::new((None, Vec::new())), tags_lock: Mutex::default() };
+        let sid = "b529ecfb-e29f-44be-a328-5615e157edfb";
+        assert_eq!(app.post("tags", &json!({"sessionId": "../x", "tags": ["a"]})).0, 400);
+        assert_eq!(app.post("tags", &json!({"sessionId": sid, "tags": ["a b"]})).0, 400);
+        assert_eq!(app.post("tags", &json!({"sessionId": sid, "tags": ["Infra", "wip"]})), (200, json!({"ok": true, "tags": ["infra", "wip"]})));
+        assert_eq!(app.read_tags().unwrap(), json!({sid: ["infra", "wip"]}).as_object().unwrap().clone());
+        assert_eq!(app.post("tags", &json!({"sessionId": sid, "tags": []})).0, 200);
+        assert!(app.read_tags().unwrap().is_empty());
+        fs::write(app.tags_path(), "{broken").unwrap();
+        assert_eq!(app.post("tags", &json!({"sessionId": sid, "tags": ["a"]})).0, 500);
+        assert_eq!(fs::read_to_string(app.tags_path()).unwrap(), "{broken"); // never overwritten
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
