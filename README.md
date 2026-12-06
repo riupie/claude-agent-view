@@ -13,7 +13,7 @@ its latest one-line status, project, age and token use. Click a card to open a d
 - Transcript peek (text, tool calls `⏺`, tool results `⎿`), follows output while scrolled to the bottom
 - **Dispatch** a new background agent in any known working directory (`claude --bg`)
 - **Reply** to a session — resumes it in the background (`claude --bg --resume <id>`)
-- **Model picker** for dispatch and reply (`fable`, `opus`, `sonnet`, `haiku` or CLI default → `--model`); every card shows the model the session last ran on
+- **Model and thinking-level pickers** for dispatch and reply (`--model` fable/opus/sonnet/haiku, `--effort` low/medium/high/xhigh/max, or CLI defaults); every card shows the model and effort the session last ran with
 - **Stop** / **Remove** background sessions (`claude stop` / `claude rm`)
 - **Copy** the `claude attach <id>` / `claude --resume <id>` command
 - **Trash** a transcript (moved, never deleted)

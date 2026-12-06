@@ -19,6 +19,8 @@ use tiny_http::{Header, Method, Request, Response, Server};
 static PAGE: &str = include_str!("index.html");
 /// Model aliases accepted from the UI ("" = CLI default); keep in sync with the <select> in index.html.
 const MODELS: [&str; 5] = ["", "fable", "opus", "sonnet", "haiku"];
+/// Effort (thinking) levels accepted from the UI ("" = CLI default); keep in sync with index.html.
+const EFFORTS: [&str; 6] = ["", "low", "medium", "high", "xhigh", "max"];
 
 struct App {
     home: PathBuf,
@@ -92,7 +94,7 @@ impl App {
             }
         }
         let (mut title, mut first, mut cwd, mut msgs, mut tokens) = (String::new(), String::new(), String::new(), 0u64, 0u64);
-        let mut model = String::new();
+        let (mut model, mut effort) = (String::new(), String::new());
         for r in records(path) {
             if r["type"] == "ai-title" {
                 title = r["aiTitle"].as_str().unwrap_or("").to_owned();
@@ -107,6 +109,9 @@ impl App {
             // latest real model wins (a session can switch models mid-way; "<synthetic>" marks CLI-generated replies)
             if let Some(md) = m["model"].as_str().filter(|md| !md.is_empty() && !md.starts_with('<')) {
                 model = md.to_owned();
+            }
+            if let Some(e) = r["effort"].as_str().filter(|e| !e.is_empty()) {
+                effort = e.to_owned();
             }
             if r["type"] == "user" && r["origin"]["kind"].as_str().unwrap_or("human") == "human" {
                 if let Some(c) = m["content"].as_str() {
@@ -126,7 +131,7 @@ impl App {
         let s = json!({
             "sessionId": path.file_stem().and_then(|s| s.to_str()).unwrap_or(""),
             "project": path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or(""),
-            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "tokens": tokens, "model": model,
+            "title": title, "first": first, "cwd": cwd, "msgs": msgs, "tokens": tokens, "model": model, "effort": effort,
             "mtime": secs(mtime), "size": meta.len(),
         });
         self.cache.lock().unwrap().insert(path.to_owned(), (mtime, s.clone()));
@@ -247,14 +252,20 @@ impl App {
         let s = |k: &str| body[k].as_str().unwrap_or("").trim().to_owned();
         let (sid, short, prompt) = (s("sessionId"), s("id"), s("prompt"));
         let bad = |m: &str| (400, json!({"error": m}));
-        let model = s("model");
+        let (model, effort) = (s("model"), s("effort"));
         if !MODELS.contains(&model.as_str()) {
             return bad("unknown model");
         }
-        // "--bg [--model <alias>]"; empty model = CLI default
+        if !EFFORTS.contains(&effort.as_str()) {
+            return bad("unknown effort level");
+        }
+        // "--bg [--model <alias>] [--effort <level>]"; empty = CLI default
         let mut bg: Vec<String> = vec!["--bg".into()];
         if !model.is_empty() {
             bg.extend(["--model".into(), model]);
+        }
+        if !effort.is_empty() {
+            bg.extend(["--effort".into(), effort]);
         }
         let (ok, out) = match act {
             "new" => {
