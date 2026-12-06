@@ -60,6 +60,11 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 #slash{position:fixed;z-index:10;max-height:16em;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;box-shadow:0 -4px 16px var(--sh)}
 #slash div{padding:3px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 #slash .on{background:var(--sel)}#slash b{color:var(--accent);font-weight:normal}#slash span{color:var(--dim)}
+.tag{--tl:68%;display:inline-block;margin:2px 4px 0 0;padding:0 5px;border:1px solid hsl(var(--h) 45% var(--tl)/.45);border-radius:3px;color:hsl(var(--h) 55% var(--tl));font-size:10px}
+[data-theme=light] .tag{--tl:36%}
+.tag button{background:none;border:0;padding:0;margin-left:4px;color:var(--dim);font-size:11px}.tag button:hover{color:var(--fg)}
+#tagrow{display:flex;flex-wrap:wrap;gap:2px;align-items:center;padding:4px 14px;border-bottom:1px solid var(--line)}
+#tagin{border:0;background:none;padding:2px 4px;font-size:12px;width:14em}
 .empty{color:var(--dim);padding:20px 14px}kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
 </style></head><body>
 <header><b>✻ agents</b>
@@ -133,6 +138,9 @@ const home=p=>String(p||"").replace(/^\/home\/[^/]+/,"~");
 // badge "opus 5.5 · high" (claude-opus-5-5 → opus 5.5; unknown shapes pass through)
 const mdl=s=>{const m=(s.model||"").replace(/^claude-/,"").replace(/-(\d+)-(\d+)(-\d{8})?$/," $1.$2");
   const t=[m,s.effort].filter(Boolean).join(" · ");return t?`<span class="mdl">${esc(t)}</span>`:""};
+// same tag, same color: hue from a string hash
+const hue=t=>[...t].reduce((h,c)=>(h*31+c.charCodeAt(0))%360,7);
+const chip=(t,x)=>`<span class="tag" style="--h:${hue(t)}">${esc(t)}${x?`<button data-t="${esc(t)}" aria-label="Remove tag ${esc(t)}">×</button>`:""}</span>`;
 const ago=t=>{const s=Date.now()/1e3-t;return s<60?"now":s<3600?Math.round(s/60)+"m":s<86400?Math.round(s/3600)+"h":Math.round(s/86400)+"d"};
 // per-launch token from the URL printed at startup (#<token>); every /api/ call must carry it
 const TOK=location.hash.slice(1);
@@ -152,13 +160,13 @@ async function load(){
 function render(){
   const q=$("#q").value.toLowerCase();vis=[];let h="";
   for(const [k,label,gl] of GROUPS){
-    const rows=all.filter(s=>key(s)==k&&(!q||[s.name,s.title,s.first,s.detail,s.sessionId,s.cwd].join(" ").toLowerCase().includes(q)));
+    const rows=all.filter(s=>key(s)==k&&(!q||[s.name,s.title,s.first,s.detail,s.sessionId,s.cwd,...(s.tags||[])].join(" ").toLowerCase().includes(q)));
     h+=`<section class="col" aria-label="${label}"><div class="grp s-${k}">${gl} ${label}<span class="cnt">${rows.length}</span></div><div class="cards">`;
     for(const s of rows){vis.push(s);
       h+=`<div class="row s-${esc(k)} ${cur&&cur.sessionId==s.sessionId?"sel":""}" tabindex="0" data-i="${vis.length-1}">
        <span class="g gl">${gl}</span><span class="n">${esc(s.name||s.title||s.first||s.sessionId.slice(0,8))}</span>
        <span class="d">${esc(s.detail||(s.name?s.title:"")||s.first||"")}</span>
-       <span class="t">${mdl(s)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}</span></div>`}
+       <span class="t">${mdl(s)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}${s.tags?.length?"<br>"+s.tags.map(t=>chip(t)).join(""):""}</span></div>`}
     h+=`</div></section>`}
   $("#left").innerHTML=h;
   $("#left .sel")?.scrollIntoView({block:"nearest"});
@@ -173,13 +181,34 @@ function head(){
     ${bg?`<button data-a="stop" ${busy?"":"disabled"}>Stop</button><button data-a="rm">Remove from list</button>`:""}
     <button data-a="trash" ${busy?"disabled":""}>Trash transcript</button></div>`;
   $("#peekhead").onclick=e=>{const a=e.target.dataset.a;a&&act(a,cmd)};
+  drawTags();
 }
+// tag row lives outside #peekhead so the 3 s refresh never wipes what is being typed
+function drawTags(){const c=$("#tagchips");if(c&&cur)c.innerHTML=(cur.tags||[]).map(t=>chip(t,1)).join("")}
+async function saveTags(tags){
+  const sid=cur.sessionId,r=await post("tags",{sessionId:sid,tags});if(!r.ok)return toast("✗ "+(r.error||"failed to save tags"));
+  for(const s of [cur,all.find(s=>s.sessionId==sid)])if(s&&s.sessionId==sid)s.tags=r.tags;
+  drawTags();render();
+}
+function addTag(t){
+  t=t.trim().toLowerCase().replace(/\s+/g,"-");const have=cur?.tags||[];
+  if(!t||have.includes(t))return;if(have.length>=8)return toast("✗ max 8 tags per session");
+  saveTags([...have,t]);
+}
+const tagSrc=v=>{v=v.trim().toLowerCase();if(!v)return null;const have=cur?.tags||[];
+  return matchSkills([...new Set(all.flatMap(s=>s.tags||[]))].filter(t=>!have.includes(t)).map(name=>({name,description:""})),v)};
 async function peek(s){
   const first=!cur||cur.sessionId!=s.sessionId||!$("#peekhead");cur=s;render();$("#right").classList.add("open");
-  if(first){$("#right").innerHTML=`<div id="peekhead"></div><div id="log"></div>
+  if(first){$("#right").innerHTML=`<div id="peekhead"></div>
+   <div id="tagrow"><span id="tagchips"></span><input id="tagin" maxlength="32" placeholder="+ tag (l)" aria-label="Add tag"></div><div id="log"></div>
    <div id="replybox"><textarea id="reply" rows="2" placeholder="Reply — resumes this session in the background (Ctrl+Enter)"></textarea><button class="pri" id="send">Send</button></div>`;
    const sk=slash($("#reply"),()=>cur?.cwd||"");
-   $("#send").onclick=reply;$("#reply").onkeydown=e=>{if(!sk(e)&&e.key=="Enter"&&(e.ctrlKey||e.metaKey))reply()}}
+   $("#send").onclick=reply;$("#reply").onkeydown=e=>{if(!sk(e)&&e.key=="Enter"&&(e.ctrlKey||e.metaKey))reply()};
+   const tin=$("#tagin"),tk=suggest(tin,tagSrc,n=>{tin.value="";addTag(n)});
+   tin.onkeydown=e=>{if(tk(e)||e.isComposing)return;
+     if(e.key=="Enter"||e.key==","){e.preventDefault();addTag(tin.value);tin.value=""}
+     else if(e.key=="Backspace"&&!tin.value&&cur?.tags?.length){e.preventDefault();saveTags(cur.tags.slice(0,-1))}};
+   $("#tagchips").onclick=e=>{const t=e.target.dataset.t;t&&saveTags(cur.tags.filter(x=>x!=t))}}
   head();
   const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
   const msgs=await api("/api/session?id="+encodeURIComponent(s.sessionId));if(!Array.isArray(msgs))return;
@@ -207,22 +236,21 @@ const skillCache={};
 const skillsFor=cwd=>skillCache[cwd]??=post("skills",{cwd}).then(r=>Array.isArray(r)?r:Promise.reject()).catch(()=>(delete skillCache[cwd],[]));
 const matchSkills=(list,q)=>{q=q.toLowerCase();const hit=list.filter(s=>s.name.toLowerCase().includes(q)),pre=s=>s.name.toLowerCase().startsWith(q);
   return [...hit.filter(pre),...hit.filter(s=>!pre(s))].slice(0,8)};
-// Wires the menu to a textarea; returns a keydown hook that is true when the menu consumed the key
-function slash(ta,cwdOf){
+// Wires a suggestion menu to an input: src(value) → items or null, onPick(name), pre = prefix shown before names.
+// Returns a keydown hook that is true when the menu consumed the key.
+function suggest(ta,src,onPick,pre=""){
   const m=$("#slash");let items=[],i=0;
   const close=()=>{items=[];m.hidden=true};
-  const draw=()=>{const r=ta.getBoundingClientRect();
-    Object.assign(m.style,{left:r.left+"px",bottom:innerHeight-r.top+4+"px",width:Math.min(r.width,560)+"px"});
-    m.innerHTML=items.map((s,k)=>`<div role="option" class="${k==i?"on":""}" aria-selected="${k==i}" data-k="${k}" title="${esc(s.description)}"><b>/${esc(s.name)}</b> <span>${esc(s.description)}</span></div>`).join("");
+  const draw=()=>{const r=ta.getBoundingClientRect(),up=r.top>innerHeight/2; // open toward the free side
+    Object.assign(m.style,{left:r.left+"px",top:up?"":r.bottom+4+"px",bottom:up?innerHeight-r.top+4+"px":"",width:Math.min(Math.max(r.width,200),560)+"px"});
+    m.innerHTML=items.map((s,k)=>`<div role="option" class="${k==i?"on":""}" aria-selected="${k==i}" data-k="${k}" title="${esc(s.description)}"><b>${pre}${esc(s.name)}</b> <span>${esc(s.description)}</span></div>`).join("");
     m.onmousedown=e=>{const o=e.target.closest("[data-k]");e.preventDefault();o&&pick(+o.dataset.k)}; // mousedown: before the blur closes it
     m.hidden=false;m.querySelector(".on")?.scrollIntoView({block:"nearest"})};
-  const pick=k=>{ta.value="/"+items[k].name+" ";close();ta.dispatchEvent(new Event("input"))};
+  const pick=k=>{const n=items[k].name;close();onPick(n)};
   ta.addEventListener("input",async()=>{
-    const v=ta.value,q=/^\/(\S*)$/.exec(v); // only a leading "/", until the first space
-    if(!q)return close();
-    const list=await skillsFor(cwdOf());
+    const v=ta.value,r=await src(v);
     if(ta.value!==v||document.activeElement!==ta)return; // stale: typed on or left meanwhile
-    items=matchSkills(list,q[1]);i=0;items.length?draw():close()});
+    items=r||[];i=0;items.length?draw():close()});
   ta.addEventListener("blur",close);
   return e=>{if(!items.length||e.isComposing)return false;
     if(e.key=="ArrowDown"||e.key=="ArrowUp"){i=(i+(e.key=="ArrowDown"?1:items.length-1))%items.length;draw()}
@@ -230,6 +258,9 @@ function slash(ta,cwdOf){
     else if(e.key=="Escape")close();
     else return false;
     e.preventDefault();e.stopPropagation();return true}}
+// "/" menu: only a leading "/", until the first space
+const slash=(ta,cwdOf)=>suggest(ta,async v=>{const q=/^\/(\S*)$/.exec(v);return q&&matchSkills(await skillsFor(cwdOf()),q[1])},
+  n=>{ta.value="/"+n+" ";ta.dispatchEvent(new Event("input"))},"/");
 const box=$("#new"),grow=()=>{box.style.height="auto";box.style.height=box.scrollHeight+2+"px"};
 async function dispatch(){
   const p=box.value.trim();if(!p||box.disabled)return;box.disabled=$("#dispatch").disabled=true;
@@ -257,6 +288,7 @@ document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.k
   else if(e.key=="/"){e.preventDefault();$("#q").focus()}
   else if(e.key=="n"){e.preventDefault();$("#new").focus()}
   else if(e.key=="t")$("#theme").click();
-  else if(e.key=="r"&&cur){e.preventDefault();$("#reply")?.focus()}};
+  else if(e.key=="r"&&cur){e.preventDefault();$("#reply")?.focus()}
+  else if(e.key=="l"&&cur){e.preventDefault();$("#tagin")?.focus()}};
 setInterval(()=>{load().then(()=>cur&&key(cur)!="history"&&peek(cur))},3000);load();
 </script></body></html>

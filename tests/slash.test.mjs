@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const html = readFileSync(new URL("../src/index.html", import.meta.url), "utf8");
-const src = html.slice(html.indexOf("const matchSkills="), html.indexOf("// Wires the menu"));
+const src = html.slice(html.indexOf("const matchSkills="), html.indexOf("// Wires a suggestion menu"));
 const { matchSkills } = new Function(`${src}; return { matchSkills };`)();
 
 const list = ["code-review", "init", "ponytail:ponytail-review", "review", "Simplify"].map(name => ({ name, description: "" }));
