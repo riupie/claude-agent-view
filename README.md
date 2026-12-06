@@ -67,9 +67,16 @@ The musl build is fully static (~1 MB) and runs on any x86-64 Linux. The HTML pa
 ## Usage
 
 ```bash
-claude-sessions-ui          # prints http://localhost:8765/#<token>; open that URL
-claude-sessions-ui 9000     # custom port
+claude-sessions-ui start          # run in the background; prints http://localhost:8765/#<token> — open that URL
+claude-sessions-ui status         # running? prints the URL again
+claude-sessions-ui restart        # new token, picks up a reinstalled binary
+claude-sessions-ui stop
+claude-sessions-ui start 9000     # custom port (also: restart 9000)
+claude-sessions-ui [port]         # foreground, Ctrl+C to quit
 ```
+
+`start` keeps its pid, port and token in `~/.claude/sessions-ui.json` and logs to `~/.claude/sessions-ui.log`
+(both mode 0600). It does not survive a reboot or logout.
 
 Binds `127.0.0.1` and `[::1]` only — never `0.0.0.0`.
 
