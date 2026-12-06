@@ -173,7 +173,12 @@ function alertBlocked(){
 }
 // permission can only be requested from a user gesture
 addEventListener("pointerdown",()=>window.Notification?.permission=="default"&&Notification.requestPermission(),{once:true});
+// the board is rebuilt on every poll: keep each column's scroll and the focused card, and only scroll
+// the selected card into view when the selection changes (else it would yank the reader back every 3 s)
+let shownSel;
 function render(){
+  const tops=[...document.querySelectorAll("#left .cards")].map(c=>c.scrollTop);
+  const f=document.activeElement?.closest?.("#left .row"),fsid=f&&vis[f.dataset.i]?.sessionId;
   const q=$("#q").value.toLowerCase();vis=[];let h="";
   for(const [k,label,gl] of GROUPS){
     const rows=all.filter(s=>key(s)==k&&(!q||[s.name,s.title,s.first,s.detail,s.sessionId,s.cwd,...(s.tags||[])].join(" ").toLowerCase().includes(q)));
@@ -185,7 +190,9 @@ function render(){
        <span class="t">${mdl(s)}${esc(home(s.cwd).split("/").pop())} · ${ago(s.mtime)}${s.tokens?" · "+Math.round(s.tokens/1e3)+"k tok":""}${s.tags?.length?"<br>"+s.tags.map(t=>chip(t)).join(""):""}</span></div>`}
     h+=`</div></section>`}
   $("#left").innerHTML=h;
-  $("#left .sel")?.scrollIntoView({block:"nearest"});
+  document.querySelectorAll("#left .cards").forEach((c,i)=>c.scrollTop=tops[i]||0);
+  if(fsid)document.querySelector(`#left .row[data-i="${vis.findIndex(s=>s.sessionId==fsid)}"]`)?.focus({preventScroll:true});
+  if(cur?.sessionId!==shownSel){shownSel=cur?.sessionId;$("#left .sel")?.scrollIntoView({block:"nearest"})}
 }
 function head(){
   const s=cur,k=key(s),bg=s.kind=="background",busy=s.status=="busy";
