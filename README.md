@@ -22,6 +22,20 @@ its latest one-line status, project, age and token use. Click a card to open a d
 
 Requires the `claude` CLI on `PATH` (tested with Claude Code 2.1.337).
 
+**Prebuilt binary** — from [Releases](https://github.com/riupie/claude-agent-view/releases):
+`linux-amd64` and `linux-arm64` (static musl), `darwin-arm64` (Apple Silicon).
+
+```bash
+V=v0.1.0 P=linux-amd64   # or linux-arm64, darwin-arm64
+curl -fsSLO https://github.com/riupie/claude-agent-view/releases/download/$V/claude-sessions-ui-$V-$P.tar.gz
+curl -fsSL  https://github.com/riupie/claude-agent-view/releases/download/$V/claude-sessions-ui-$V-$P.tar.gz.sha256 | shasum -a 256 -c
+tar xzf claude-sessions-ui-$V-$P.tar.gz
+install -m 755 claude-sessions-ui-$V-$P/claude-sessions-ui ~/.local/bin/
+```
+
+The macOS binary is not signed or notarized; if downloaded with a browser, clear quarantine with
+`xattr -d com.apple.quarantine ~/.local/bin/claude-sessions-ui`.
+
 **With a Rust toolchain:**
 
 ```bash
@@ -90,3 +104,14 @@ cargo test      # validators and transcript parsing
 ```
 
 Source: `src/main.rs` (server), `src/index.html` (UI, embedded via `include_str!`).
+
+### Releasing
+
+CI (`.github/workflows/release.yml`) runs `cargo test` on every push and PR. Pushing a `v*` tag also builds
+the three binaries and publishes a GitHub release with `.tar.gz` archives and `.sha256` checksums:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Keep `version` in `Cargo.toml` in step with the tag (not enforced).
