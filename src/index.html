@@ -157,9 +157,22 @@ async function load(){
   const c=$("#cwd"),v=c.value,def=localStorage.cwd,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))].sort((a,b)=>(b==def)-(a==def));
   c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");c.value=v||def||"";if(c.selectedIndex<0)c.selectedIndex=0;
   c.title=home(c.value);pinIcon();
+  alertBlocked();
   if(cur&&$("#peekhead")){cur=all.find(s=>s.sessionId==cur.sessionId)||cur;head()}
   render();
 }
+// tab title counts sessions waiting on you; a desktop notification fires when one newly needs input
+let seen=null;
+function alertBlocked(){
+  const b=all.filter(s=>key(s)=="blocked");document.title=(b.length?`(${b.length}) `:"")+"Claude agents";
+  if(seen&&window.Notification?.permission=="granted"&&(document.hidden||!document.hasFocus()))
+    for(const s of b.filter(s=>!seen.has(s.sessionId))){
+      const n=new Notification("Needs input: "+(s.name||s.title||s.sessionId.slice(0,8)),{body:s.detail||home(s.cwd),tag:s.sessionId});
+      n.onclick=()=>{window.focus();peek(s);n.close()}}
+  seen=new Set(b.map(s=>s.sessionId));
+}
+// permission can only be requested from a user gesture
+addEventListener("pointerdown",()=>window.Notification?.permission=="default"&&Notification.requestPermission(),{once:true});
 function render(){
   const q=$("#q").value.toLowerCase();vis=[];let h="";
   for(const [k,label,gl] of GROUPS){
@@ -306,5 +319,5 @@ document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.k
 // needs-input notification; no transcript refresh until shown, then refresh at once
 let last=0;const tick=()=>{last=Date.now();return load().then(()=>!document.hidden&&cur&&key(cur)!="history"&&peek(cur))};
 setInterval(()=>(!document.hidden||Date.now()-last>=30000)&&tick(),3000);
-document.onvisibilitychange=()=>document.hidden||tick();
+document.onvisibilitychange=()=>document.hidden||tick();tick();
 </script></body></html>

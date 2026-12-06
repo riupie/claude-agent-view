@@ -9,6 +9,7 @@ its latest one-line status, project, age and token use. Click a card to open a d
 ## Features
 
 - Live board of background and interactive sessions, refreshed every 3 s (every 30 s while the tab is hidden)
+- Tab title shows how many sessions need input; a desktop notification fires when one newly does (grant permission on first click)
 - Full history of past sessions from `~/.claude/projects/*/*.jsonl`
 - Transcript peek (text, tool calls `⏺`, tool results `⎿`), follows output while scrolled to the bottom; new messages are appended, so a refresh never clears your text selection
 - **Dispatch** a new background agent in any known working directory (`claude --bg`)
