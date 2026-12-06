@@ -57,6 +57,9 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
 .tool{color:var(--run)}.res{color:var(--dim);max-height:9em;overflow:auto;padding-left:14px}
 #replybox{display:flex;gap:6px;padding:8px 14px;border-top:1px solid var(--line)}#reply{flex:1;resize:none}
 #toast{position:fixed;bottom:calc(var(--foot,0px) + 12px);left:12px;max-width:50vw;background:var(--sel);border:1px solid var(--line);padding:8px 12px;border-radius:4px;white-space:pre-wrap;display:none}
+#slash{position:fixed;z-index:10;max-height:16em;overflow-y:auto;background:var(--bg);border:1px solid var(--line);border-radius:4px;box-shadow:0 -4px 16px var(--sh)}
+#slash div{padding:3px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+#slash .on{background:var(--sel)}#slash b{color:var(--accent);font-weight:normal}#slash span{color:var(--dim)}
 .empty{color:var(--dim);padding:20px 14px}kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;color:var(--dim)}
 </style></head><body>
 <header><b>✻ agents</b>
@@ -79,6 +82,7 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
  </div>
 </footer>
 <div id="toast" role="status"></div>
+<div id="slash" role="listbox" aria-label="Skills" hidden></div>
 <script>
 const $=s=>document.querySelector(s);let all=[],cur=null,vis=[];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -174,7 +178,8 @@ async function peek(s){
   const first=!cur||cur.sessionId!=s.sessionId||!$("#peekhead");cur=s;render();$("#right").classList.add("open");
   if(first){$("#right").innerHTML=`<div id="peekhead"></div><div id="log"></div>
    <div id="replybox"><textarea id="reply" rows="2" placeholder="Reply — resumes this session in the background (Ctrl+Enter)"></textarea><button class="pri" id="send">Send</button></div>`;
-   $("#send").onclick=reply;$("#reply").onkeydown=e=>{if(e.key=="Enter"&&(e.ctrlKey||e.metaKey))reply()}}
+   const sk=slash($("#reply"),()=>cur?.cwd||"");
+   $("#send").onclick=reply;$("#reply").onkeydown=e=>{if(!sk(e)&&e.key=="Enter"&&(e.ctrlKey||e.metaKey))reply()}}
   head();
   const log=$("#log"),atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<40;
   const msgs=await api("/api/session?id="+encodeURIComponent(s.sessionId));if(!Array.isArray(msgs))return;
@@ -197,6 +202,34 @@ async function reply(){
   const r=await post("reply",{sessionId:cur.sessionId,prompt:p,model:$("#model").value,effort:$("#effort").value});$("#send").disabled=false;
   toast((r.ok?"✓ ":"✗ ")+(r.output||r.error||""));if(r.ok)$("#reply").value="";load();
 }
+// "/" menu: the CLI's own skill list from the newest transcript in the cwd, fetched once per cwd per page load
+const skillCache={};
+const skillsFor=cwd=>skillCache[cwd]??=post("skills",{cwd}).then(r=>Array.isArray(r)?r:Promise.reject()).catch(()=>(delete skillCache[cwd],[]));
+const matchSkills=(list,q)=>{q=q.toLowerCase();const hit=list.filter(s=>s.name.toLowerCase().includes(q)),pre=s=>s.name.toLowerCase().startsWith(q);
+  return [...hit.filter(pre),...hit.filter(s=>!pre(s))].slice(0,8)};
+// Wires the menu to a textarea; returns a keydown hook that is true when the menu consumed the key
+function slash(ta,cwdOf){
+  const m=$("#slash");let items=[],i=0;
+  const close=()=>{items=[];m.hidden=true};
+  const draw=()=>{const r=ta.getBoundingClientRect();
+    Object.assign(m.style,{left:r.left+"px",bottom:innerHeight-r.top+4+"px",width:Math.min(r.width,560)+"px"});
+    m.innerHTML=items.map((s,k)=>`<div role="option" class="${k==i?"on":""}" aria-selected="${k==i}" data-k="${k}" title="${esc(s.description)}"><b>/${esc(s.name)}</b> <span>${esc(s.description)}</span></div>`).join("");
+    m.onmousedown=e=>{const o=e.target.closest("[data-k]");e.preventDefault();o&&pick(+o.dataset.k)}; // mousedown: before the blur closes it
+    m.hidden=false;m.querySelector(".on")?.scrollIntoView({block:"nearest"})};
+  const pick=k=>{ta.value="/"+items[k].name+" ";close();ta.dispatchEvent(new Event("input"))};
+  ta.addEventListener("input",async()=>{
+    const v=ta.value,q=/^\/(\S*)$/.exec(v); // only a leading "/", until the first space
+    if(!q)return close();
+    const list=await skillsFor(cwdOf());
+    if(ta.value!==v||document.activeElement!==ta)return; // stale: typed on or left meanwhile
+    items=matchSkills(list,q[1]);i=0;items.length?draw():close()});
+  ta.addEventListener("blur",close);
+  return e=>{if(!items.length||e.isComposing)return false;
+    if(e.key=="ArrowDown"||e.key=="ArrowUp"){i=(i+(e.key=="ArrowDown"?1:items.length-1))%items.length;draw()}
+    else if(e.key=="Tab"||e.key=="Enter")pick(i);
+    else if(e.key=="Escape")close();
+    else return false;
+    e.preventDefault();e.stopPropagation();return true}}
 const box=$("#new"),grow=()=>{box.style.height="auto";box.style.height=box.scrollHeight+2+"px"};
 async function dispatch(){
   const p=box.value.trim();if(!p||box.disabled)return;box.disabled=$("#dispatch").disabled=true;
@@ -206,7 +239,8 @@ async function dispatch(){
 }
 box.oninput=grow;
 // Enter dispatches, Shift+Enter inserts a newline; isComposing keeps IME input (e.g. CJK) from submitting
-box.onkeydown=e=>{if(e.key=="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();dispatch()}};
+const boxSk=slash(box,()=>$("#cwd").value);
+box.onkeydown=e=>{if(!boxSk(e)&&e.key=="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();dispatch()}};
 $("#dispatch").onclick=dispatch;
 const theme=t=>{if(t)document.documentElement.dataset.theme=localStorage.theme=t;$("#theme").textContent=document.documentElement.dataset.theme=="light"?"☾":"☀"};
 theme();$("#theme").onclick=()=>theme(document.documentElement.dataset.theme=="light"?"dark":"light");
