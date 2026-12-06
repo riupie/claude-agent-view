@@ -83,6 +83,7 @@ footer .opts{display:flex;gap:6px;align-items:center;flex:none}
   <option value="">default effort</option><option value="low">low</option><option value="medium">medium</option>
   <option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select>
  <select id="cwd" aria-label="Working directory"></select>
+ <button id="pin" aria-label="Set as default working directory" title="Set as default working directory (this browser)">☆</button>
  <button class="pri" id="dispatch">Dispatch</button>
  </div>
 </footer>
@@ -152,8 +153,10 @@ const GROUPS=[["blocked","Needs input","◐"],["working","Working","●"],["fail
 const key=s=>!s.live?"history":s.state||(s.status=="busy"?"working":"idle");
 async function load(){
   const r=await api("/api/sessions");if(!Array.isArray(r))return toast("✗ "+(r.error||"failed to load"));all=r;
-  const c=$("#cwd"),v=c.value,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))];
-  c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");if(v)c.value=v;c.title=home(c.value);
+  // pinned default first and preselected; a default no longer in history is ignored (dispatch would reject it)
+  const c=$("#cwd"),v=c.value,def=localStorage.cwd,cw=[...new Set(all.map(s=>s.cwd).filter(Boolean))].sort((a,b)=>(b==def)-(a==def));
+  c.innerHTML=cw.map(p=>`<option value="${esc(p)}">${esc(home(p))}</option>`).join("");c.value=v||def||"";if(c.selectedIndex<0)c.selectedIndex=0;
+  c.title=home(c.value);pinIcon();
   if(cur&&$("#peekhead")){cur=all.find(s=>s.sessionId==cur.sessionId)||cur;head()}
   render();
 }
@@ -279,7 +282,11 @@ theme();$("#theme").onclick=()=>theme(document.documentElement.dataset.theme=="l
 new ResizeObserver(()=>document.documentElement.style.setProperty("--foot",$("footer").offsetHeight+"px")).observe($("footer"));
 $("#left").onclick=e=>{const r=e.target.closest(".row");r&&peek(vis[r.dataset.i])};
 $("#left").onkeydown=e=>{const r=e.target.closest(".row");if(r&&e.key=="Enter")peek(vis[r.dataset.i])};
-$("#q").oninput=render;$("#cwd").onchange=e=>e.target.title=home(e.target.value);
+$("#q").oninput=render;$("#cwd").onchange=e=>{e.target.title=home(e.target.value);pinIcon()};
+// ★ = the selected cwd is the default; clicking toggles it
+function pinIcon(){const on=!!$("#cwd").value&&$("#cwd").value==localStorage.cwd;$("#pin").textContent=on?"★":"☆";$("#pin").setAttribute("aria-pressed",on)}
+$("#pin").onclick=()=>{const v=$("#cwd").value;if(!v)return;if(localStorage.cwd==v)localStorage.removeItem("cwd");else localStorage.cwd=v;pinIcon();
+  toast(localStorage.cwd?"★ default cwd: "+home(v):"☆ default cwd cleared")};
 document.onkeydown=e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.key=="Escape")e.target.blur();return}
   const i=cur?vis.findIndex(s=>s.sessionId==cur.sessionId):-1;
   if(e.key=="j"||e.key=="ArrowDown"){e.preventDefault();vis[i+1]&&peek(vis[i+1])}

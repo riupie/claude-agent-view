@@ -17,6 +17,7 @@ its latest one-line status, project, age and token use. Click a card to open a d
 - **Stop** / **Remove** background sessions (`claude stop` / `claude rm`)
 - **Copy** the `claude attach <id>` / `claude --resume <id>` command
 - **Trash** a transcript (moved, never deleted)
+- **Default working directory**: ☆ next to the cwd picker pins the current one; it is listed first and preselected (per browser)
 - **Tags** on any session: free-form labels shown on cards, matched by the `/` filter, autocompleted from tags in use; stored in `~/.claude/sessions-ui-tags.json` (transcripts are never modified)
 - Keyboard: `j`/`k` move · `Enter` open · `Esc` close · `/` filter · `n` new agent · `r` reply · `l` add tag · `t` dark/light theme (follows the OS until toggled) · `/` at the start of a prompt or reply lists skills (Tab/Enter inserts)
 
