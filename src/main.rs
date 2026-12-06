@@ -321,16 +321,18 @@ impl App {
             }
             let _ = tx.send(c.output());
         });
-        self.agents.lock().unwrap().0 = None; // force refresh
         // shortcut: on timeout the child is left running, not killed; fine for --bg/stop/rm which return fast
-        match rx.recv_timeout(Duration::from_secs(60)) {
+        let res = match rx.recv_timeout(Duration::from_secs(60)) {
             Ok(Ok(o)) => {
                 let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
                 (o.status.success(), out.trim().to_owned())
             }
             Ok(Err(e)) => (false, e.to_string()),
             Err(_) => (false, "timed out after 60s".into()),
-        }
+        };
+        // force a refresh only now: a poll during the command would otherwise cache the pre-command state
+        self.agents.lock().unwrap().0 = None;
+        res
     }
 
     fn trash(&self, sid: &str) -> Result<String, (u16, String)> {
