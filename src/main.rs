@@ -89,6 +89,20 @@ fn records(path: &Path) -> Vec<Value> {
     String::from_utf8_lossy(&bytes).lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }
 
+/// Slash commands the CLI listed to the model: `skill_listing` attachments, the initial full list plus later
+/// deltas, as `- name: description` lines. First description per name wins.
+/// shortcut: undocumented transcript format; if it changes this returns [] and only the "/" menu goes empty
+fn skills_of(recs: &[Value]) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    recs.iter()
+        .filter(|r| r["attachment"]["type"] == "skill_listing")
+        .flat_map(|r| r["attachment"]["content"].as_str().unwrap_or("").lines().filter_map(|l| l.strip_prefix("- ")))
+        .map(|l| l.split_once(": ").unwrap_or((l, "")))
+        .filter(|(n, _)| !n.is_empty() && !n.contains(char::is_whitespace) && seen.insert(n.to_owned()))
+        .map(|(n, d)| json!({"name": n, "description": d.trim()}))
+        .collect()
+}
+
 fn secs(t: SystemTime) -> f64 {
     t.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
@@ -228,6 +242,14 @@ impl App {
         self.project_dirs().into_iter().map(|d| d.join(format!("{sid}.jsonl"))).find(|p| p.is_file())
     }
 
+    /// Skills from the newest transcript in `cwd`, else the newest anywhere (sessions() is newest first).
+    /// `cwd` is only compared, never used as a path.
+    fn skills(&self, cwd: &str) -> Vec<Value> {
+        let ss = self.sessions();
+        let newest = ss.iter().filter(|s| s["cwd"] == cwd).chain(ss.iter()).find_map(|s| self.session_path(s["sessionId"].as_str()?));
+        newest.map(|p| skills_of(&records(&p))).unwrap_or_default()
+    }
+
     fn known_cwds(&self) -> HashSet<String> {
         self.sessions().iter().filter_map(|s| s["cwd"].as_str().filter(|c| !c.is_empty()).map(str::to_owned)).collect()
     }
@@ -348,6 +370,7 @@ impl App {
                 }
                 self.cli(vec![act.into(), short], None)
             }
+            "skills" => return (200, Value::from(self.skills(&s("cwd")))),
             "trash" => match self.trash(&sid) {
                 Ok(m) => (true, m),
                 Err((code, m)) => return (code, json!({"error": m})),
@@ -574,6 +597,23 @@ mod tests {
         let (a, b) = (new_token(), new_token());
         assert!(a.len() == 32 && a.chars().all(|c| c.is_ascii_hexdigit()) && a != b);
         assert!(ct_eq(&a, &a.clone()) && !ct_eq(&a, &b) && !ct_eq(&a, "") && !ct_eq("", &a));
+    }
+
+    #[test]
+    fn skill_listing() {
+        let l = |c: &str| json!({"type":"attachment","attachment":{"type":"skill_listing","content":c}});
+        let recs = [
+            l("- init: Initialize CLAUDE.md\n- ponytail:ponytail: Lazy mode: small\n  continued line\n- bad name: x"),
+            json!({"type":"user","message":{"content":"- fake: not a listing"}}),
+            l("- init: duplicate\n- artifact-design: Design rules"),
+        ];
+        assert_eq!(
+            Value::from(skills_of(&recs)),
+            json!([{"name":"init","description":"Initialize CLAUDE.md"},
+                   {"name":"ponytail:ponytail","description":"Lazy mode: small"},
+                   {"name":"artifact-design","description":"Design rules"}])
+        );
+        assert!(skills_of(&[json!({"attachment":{"type":"skill_listing","content":42}})]).is_empty());
     }
 
     #[test]
